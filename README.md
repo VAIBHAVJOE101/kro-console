@@ -1,0 +1,177 @@
+# KRO Console
+
+A web console for many Kubernetes clusters: browse and change any resource, read logs, open shells, watch metrics and alerts, control who may do what, and see who did it.
+
+| Folder | What it is |
+| --- | --- |
+| [`frontend/`](frontend/README.md) | React app (JavaScript, Vite) |
+| [`backend/`](backend/README.md) | Spring Boot API (Java 21, Gradle with the Groovy DSL) |
+| [`PROTOTYPE.md`](PROTOTYPE.md) | The design prototype: `index.html`, `css/`, `js/`, `screens/` |
+
+## Run it
+
+You need Java 21 or newer and Node 22.12 or newer. You do not need a cluster: the console starts with invented sample data. You do not need to install a database either: on your own computer the backend uses H2, kept in `backend/data`.
+
+Commands are for PowerShell. On macOS and Linux use `./gradlew` instead of `.\gradlew`.
+
+**While developing**, use two terminals:
+
+```powershell
+cd backend
+.\gradlew bootRun
+```
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173 and pick one of the sample people. Changes to the frontend appear at once.
+
+What you change is still there after a restart. Stop the backend and delete `backend/data` to start fresh. To use PostgreSQL instead, see the [backend README](backend/README.md).
+
+**With Docker**, copy `.env.example` to `.env`, fill it in, then:
+
+```powershell
+docker compose up -d --build
+```
+
+This runs the console in production mode with PostgreSQL on http://localhost:8080. Sign in with the administrator from `.env`.
+
+**In production**, follow [Going to production](#going-to-production).
+
+## Where the data comes from
+
+The browser never talks to a cluster. It asks the backend, and the backend asks the cluster.
+
+```
+Browser (React)  --- /api, every few seconds --->  Backend (Spring Boot)
+                 <-- logs: server-sent events --      |-- Kubernetes API server: resources, events, logs, exec
+                 <-> shell: WebSocket ---------->      |-- metrics-server: CPU and memory right now
+                                                       |-- Prometheus: charts over time, firing alerts
+                                                       '-- Database: people, roles, grants, sessions, audit log. PostgreSQL, or H2 on your own computer
+```
+
+For each request the backend checks the person's grants, calls the cluster, hides secret values, and writes the audit log.
+
+| On screen | Source |
+| --- | --- |
+| Pods, deployments, custom resources and all other objects | Kubernetes API. Kinds are discovered from the cluster, so new CRDs appear by themselves |
+| Create, edit, scale, restart, roll back, delete | Kubernetes API. Edits are tried as a server-side dry run first |
+| Logs and shell | Kubernetes API, streamed live |
+| Current CPU and memory | metrics-server in the cluster |
+| Charts over time, request and error rates | Prometheus, if you give its address |
+| Alerts | Worked out from the objects (crash loops, nodes not ready and so on), plus Prometheus alerts |
+| Access and audit log | The console's own database: PostgreSQL, or H2 on your own computer |
+
+### Connect a real cluster
+
+The console connects with the address of the cluster's API server and the token of a service account.
+
+1. Create the service account in your cluster. [`full.yaml`](deploy/cluster-access/full.yaml) lets the console manage everything; [`read-only.yaml`](deploy/cluster-access/read-only.yaml) only lets it look, without secrets or shells.
+
+   ```powershell
+   kubectl apply -f deploy/cluster-access/full.yaml
+   ```
+
+2. Get the three values. The token:
+
+   ```powershell
+   kubectl -n kro-system describe secret kro-console-token
+   ```
+
+   The API server address:
+
+   ```powershell
+   kubectl config view --minify -o "jsonpath={.clusters[0].cluster.server}"
+   ```
+
+   The CA certificate:
+
+   ```powershell
+   kubectl config view --minify --raw -o "jsonpath={.clusters[0].cluster.certificate-authority-data}"
+   ```
+
+3. In the console, go to Subscriptions, **Onboard clusters**, **API server and token**. Paste the values and test the connection. The console shows what the account may do before anything is saved.
+
+The token is encrypted before it is stored and is never shown again. To change it, choose **Replace token** in the cluster's menu. The new one is tested first. Tokens with an end date raise an alert two weeks ahead. Try a non-production cluster first.
+
+### Add a subscription
+
+A subscription groups clusters for access and budget. It exists only in this console and is not read from Azure.
+
+Go to **Subscriptions**, **Add subscription**. Its menu has Edit, Remove and **Onboard clusters here**. You need the "Onboard clusters" permission. A subscription can be removed once its clusters are disconnected.
+
+### Settings page
+
+Platform admins see **Settings** in the sidebar. Changes work at once, without a restart, and secrets are stored encrypted.
+
+**GitHub sign-in for your organization**
+
+1. In GitHub, open your organization's settings, Developer settings, OAuth apps, **New OAuth app**.
+2. Copy the homepage and callback addresses from Settings, Sign-in into it. They follow the address you have open, so do this from the address people will use.
+3. Enter the client ID, a client secret, the organization name and the default role, switch it on and save.
+4. If your organization restricts OAuth apps, an owner has to approve this one. Until then GitHub hides who is a member, and everybody is refused.
+
+Active members get the default role. Anyone else is refused, no account is created, and the attempt is in the audit log. Membership is checked at every sign-in, so somebody who leaves the organization keeps a running session until it ends, after 12 hours at most.
+
+**Teams and email**
+
+In Teams, open the channel's menu, choose **Workflows**, pick the template that posts to a channel when a webhook request is received, and paste its address under Settings, Notifications. The older "Incoming Webhook" connectors no longer work. For email, enter your mail server. **Send a test** checks each one. Choose there which events go where.
+
+**Access requests**
+
+Somebody who presses a button they may not use can choose **Request access**. Administrators hear about it through Teams, email and the console, and approve or deny it under Access, Requests. An approval creates a grant, which ends by itself if a time was chosen. Settings, Access requests decides who may ask: everyone, or only certain teams and people.
+
+## Going to production
+
+1. **Image.** `docker build -t <registry>/kro-console:0.1.0 .`, then push it.
+2. **Database.** Create an empty PostgreSQL 14 or newer database with its own user. The backend creates the tables. Use TLS across a network: `jdbc:postgresql://host/kro?sslmode=verify-full`.
+3. **Settings.** In Kubernetes, put them in one secret. Each key is mounted as a file:
+
+   ```powershell
+   kubectl create namespace kro-console
+   kubectl -n kro-console create secret generic kro-console --from-env-file=production.env
+   ```
+
+   `production.env` needs at least `KRO_DB_URL`, `KRO_DB_USER`, `KRO_DB_PASSWORD`, `KRO_ENCRYPTION_KEY`, and an administrator: `KRO_ADMINS` with GitHub or Microsoft sign-in, or `KRO_ADMIN_EMAIL` and `KRO_ADMIN_PASSWORD`. The [backend README](backend/README.md#settings) lists all settings.
+4. **Deploy.** Set your image, host name and namespaces in [`deploy/kubernetes/console.yaml`](deploy/kubernetes/console.yaml), then `kubectl apply -f deploy/kubernetes/console.yaml`. It runs two replicas behind an HTTPS ingress.
+5. **Back up** the database and, separately, the encryption key. Without the key, every cluster token and every secret on the Settings page has to be entered again.
+
+What production mode and the deployment give you:
+
+| Area | What is in place |
+| --- | --- |
+| Sign-in | GitHub, Microsoft Entra ID or password. Lockout after failed tries. Sessions end after 30 idle minutes and after 12 hours at most |
+| Secrets | Cluster tokens encrypted with AES-256-GCM. The key stays outside the database and can be replaced |
+| Audit | Every action, allowed or denied. The database refuses changes to entries, each entry is chained to the one before, and entries can be sent to a SIEM through the log |
+| Availability | Several backends can share one database. Sign-ins survive restarts. Health checks, graceful shutdown, a disruption budget |
+| Monitoring | Prometheus metrics and health on a separate port, JSON logs, a request id on every response and error |
+| Network | HTTPS only, strict browser headers, network policy, an optional list of API servers that may be onboarded |
+| Container | Runs without root, with a read-only file system and no extra privileges |
+
+## Tests
+
+```powershell
+cd backend
+.\gradlew test
+```
+
+```powershell
+cd frontend
+npm test
+npm run lint
+```
+
+The backend tests run twice, on H2 and on a PostgreSQL they start themselves.
+
+## Not tried yet
+
+- **A real cluster.** Onboarding, reading and token replacement were tested against a simulated API server over HTTPS with its own CA.
+- **The Docker image, compose file and Kubernetes files.** They were written on a computer without Docker, so only their syntax was checked.
+- **Real GitHub, Entra, Teams and mail servers.** GitHub, Teams and email were tested against stand-ins on the same computer.
+- **Java 21 itself.** It was built and tested on JDK 27, compiling for 21.
+- **An outside security review and a load test.** Do both before many people depend on it.
+
+Subscriptions are names you type in. They are not read from Azure, and cost figures exist only in the sample data. Alert history from the last day is kept in each backend's memory, so it starts empty after a restart.

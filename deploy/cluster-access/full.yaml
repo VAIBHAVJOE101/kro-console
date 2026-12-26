@@ -1,0 +1,45 @@
+# Apply this to a cluster you want to onboard. The console can then read and change everything in it, shells and
+# secrets included, and the console's own grants decide who may do what. Changing Kubernetes RBAC stays limited by
+# Kubernetes itself, because escalate, bind and impersonate are left out. For less, use read-only.yaml.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kro-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kro-console
+  namespace: kro-system
+---
+# Kubernetes fills this secret with a token that has no end date. Deleting the secret revokes the token.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: kro-console-token
+  namespace: kro-system
+  annotations:
+    kubernetes.io/service-account.name: kro-console
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kro-console
+rules:
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kro-console
+subjects:
+  - kind: ServiceAccount
+    name: kro-console
+    namespace: kro-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kro-console

@@ -1,0 +1,120 @@
+spring:
+  task:
+    scheduling:
+      pool:
+        size: 3 # so a slow mail server does not hold up the alert check
+  application:
+    name: kro-backend
+  config:
+    # Settings may also be files named after the variable, as Docker and Kubernetes mount secrets.
+    import: "optional:configtree:${KRO_SECRETS_DIR:/run/secrets/kro}/"
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    # Without KRO_DB_URL this is H2 in a file, for one backend on your own computer. Production uses PostgreSQL.
+    url: ${KRO_DB_URL:jdbc:h2:file:./data/kro;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;LOCK_TIMEOUT=10000}
+    username: ${KRO_DB_USER:kro}
+    password: ${KRO_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: ${KRO_DB_POOL:10}
+      connection-timeout: 5000
+  flyway:
+    # What only one of the databases understands is in its own folder.
+    locations: classpath:db/migration,classpath:db/vendor/{vendor}
+  session:
+    jdbc:
+      initialize-schema: never # the migrations create the tables
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  # Only this computer can connect by default. Use 0.0.0.0 to open it up, after setting your own sample password or turning sample data off.
+  address: ${KRO_ADDRESS:127.0.0.1}
+  compression:
+    enabled: true
+  port: ${KRO_PORT:8080}
+  servlet:
+    session:
+      timeout: 30m
+      cookie:
+        name: KRO_SESSION
+        same-site: lax
+        http-only: true
+        secure: ${KRO_SECURE_COOKIE:false}
+  forward-headers-strategy: ${KRO_FORWARD_HEADERS:none}
+
+# Health and metrics have their own port, so they never need to be reachable from outside.
+management:
+  server:
+    port: ${KRO_MANAGEMENT_PORT:8081}
+    address: ${KRO_MANAGEMENT_ADDRESS:127.0.0.1}
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+        add-additional-paths: true # /livez and /readyz on the main port
+      group:
+        readiness:
+          include: readinessState,db
+
+logging:
+  pattern:
+    correlation: "[%X{requestId:-}] "
+  level:
+    # Set to info to also write every audit entry to the log, for a SIEM to collect.
+    kro.audit: ${KRO_AUDIT_STDOUT:off}
+
+kro:
+  sample:
+    # Ten invented clusters with simulated controllers. Set KRO_SAMPLE=false to use only real clusters.
+    enabled: ${KRO_SAMPLE:true}
+    # Shared password of the invented people. It only exists while sample data is on.
+    password: ${KRO_SAMPLE_PASSWORD:kro-sample}
+  kubernetes:
+    # Empty means the usual places: KUBECONFIG, then ~/.kube/config.
+    kubeconfig: ${KRO_KUBECONFIG:}
+    # Hosts that may be onboarded by address, for example *.azmk8s.io,10.0.0.4. Empty allows any.
+    allowed-servers: ${KRO_ALLOWED_API_SERVERS:}
+  encryption:
+    # 32 random bytes in base64. Encrypts cluster tokens in the database.
+    key: ${KRO_ENCRYPTION_KEY:}
+    old-keys: ${KRO_ENCRYPTION_OLD_KEYS:}
+  auth:
+    # People sign in again after this long, even if they never stop working.
+    session-max: ${KRO_SESSION_MAX:12h}
+    # Accounts that become platform admin on first sign-in, for example github:octocat or entra:me@example.com
+    admins: ${KRO_ADMINS:}
+    github:
+      # Easier on the Settings page. What is saved there wins over these.
+      client-id: ${GITHUB_CLIENT_ID:}
+      client-secret: ${GITHUB_CLIENT_SECRET:}
+      # Only active members of these organizations may sign in, separated by commas.
+      organizations: ${KRO_GITHUB_ORGS:}
+      default-role: ${KRO_GITHUB_DEFAULT_ROLE:viewer}
+      # Your own address for GitHub Enterprise Server.
+      url: ${KRO_GITHUB_URL:https://github.com}
+    entra:
+      tenant-id: ${ENTRA_TENANT_ID:}
+      client-id: ${ENTRA_CLIENT_ID:}
+      client-secret: ${ENTRA_CLIENT_SECRET:}
+    # Optional first password account for a console without OAuth. It becomes platform admin.
+    bootstrap:
+      email: ${KRO_ADMIN_EMAIL:}
+      password: ${KRO_ADMIN_PASSWORD:}
+  # More hosts that Teams messages may be sent to, for example a relay of your own.
+  webhook-hosts: ${KRO_WEBHOOK_HOSTS:}
+  prometheus:
+    # PromQL behind each chart. Override these when your gateway exports different metric names.
+    queries:
+      cpu: 100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])))
+      mem: 100 * (1 - sum(node_memory_MemAvailable_bytes) / sum(node_memory_MemTotal_bytes))
+      rps: sum(rate(nginx_ingress_controller_requests[5m]))
+      err: 100 * sum(rate(nginx_ingress_controller_requests{status=~"5.."}[5m])) / sum(rate(nginx_ingress_controller_requests[5m]))
+      p95: 1000 * histogram_quantile(0.95, sum(rate(nginx_ingress_controller_request_duration_seconds_bucket[5m])) by (le))
+      net: sum(rate(node_network_transmit_bytes_total{device!~"lo|veth.*"}[5m])) / 1e6

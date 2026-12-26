@@ -1,0 +1,42 @@
+# The console with PostgreSQL on one computer: docker compose up -d --build
+# Settings come from .env; see .env.example. For real use, put an HTTPS proxy in front and remove the two marked lines.
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: kro
+      POSTGRES_USER: kro
+      POSTGRES_PASSWORD: ${KRO_DB_PASSWORD:?Set KRO_DB_PASSWORD in .env}
+    volumes:
+      - kro-db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kro -d kro"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  console:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      KRO_DB_URL: jdbc:postgresql://db:5432/kro
+      KRO_DB_USER: kro
+      KRO_DB_PASSWORD: ${KRO_DB_PASSWORD}
+      KRO_ENCRYPTION_KEY: ${KRO_ENCRYPTION_KEY:?Set KRO_ENCRYPTION_KEY in .env}
+      KRO_ADMIN_EMAIL: ${KRO_ADMIN_EMAIL:-}
+      KRO_ADMIN_PASSWORD: ${KRO_ADMIN_PASSWORD:-}
+      KRO_SECURE_COOKIE: "false" # remove behind HTTPS
+      KRO_FORWARD_HEADERS: none # remove behind HTTPS
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  kro-db:

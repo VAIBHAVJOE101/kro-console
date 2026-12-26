@@ -1,0 +1,22 @@
+# Turned on with SPRING_PROFILES_ACTIVE=production. Startup refuses sample data and a missing encryption key.
+spring:
+  datasource:
+    # Add ?sslmode=verify-full for a server across a network.
+    url: ${KRO_DB_URL:jdbc:postgresql://localhost:5432/kro}
+
+server:
+  address: ${KRO_ADDRESS:0.0.0.0}
+  servlet:
+    session:
+      cookie:
+        secure: ${KRO_SECURE_COOKIE:true}
+  forward-headers-strategy: ${KRO_FORWARD_HEADERS:framework}
+
+management:
+  server:
+    address: ${KRO_MANAGEMENT_ADDRESS:0.0.0.0}
+
+kro:
+  production: true
+  sample:
+    enabled: ${KRO_SAMPLE:false}
