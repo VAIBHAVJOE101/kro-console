@@ -60,6 +60,16 @@ export const useObjectMetrics = (cluster, key, ns, names, range, points = 60) =>
     placeholderData: keepPreviousData,
   });
 
+/** Requests, network and Kafka figures of one workload, as far as somebody measures them. */
+export const useTraffic = (cluster, ns, workload, pod, group, range, points = 60) =>
+  useQuery({
+    queryKey: ['traffic', cluster, ns, workload, pod, group, range, points],
+    queryFn: () => api.get(`/clusters/${cluster}/traffic${query({ ns, workload, pod, group, range, points })}`),
+    refetchInterval: LIVE * 2,
+    enabled: pod.length > 0,
+    placeholderData: keepPreviousData,
+  });
+
 export const useAudit = (filter, limit) =>
   useQuery({ queryKey: ['audit', filter, limit], queryFn: () => api.get(`/audit${query({ ...filter, limit })}`), refetchInterval: LIVE, placeholderData: keepPreviousData });
 export const useAuditSummary = filter =>

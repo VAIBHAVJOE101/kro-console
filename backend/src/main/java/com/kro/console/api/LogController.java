@@ -6,7 +6,12 @@ import com.kro.console.cluster.ResourceService;
 import com.kro.console.support.ApiException;
 import java.io.Closeable;
 import java.io.IOException;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.stream.IntStream;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -51,7 +56,7 @@ class LogController {
         out.onError(e -> end.run());
         AtomicInteger left = new AtomicInteger(pods.size());
         for (String name : pods) {
-            open.add(gateway.logs(new ClusterGateway.LogRequest(ns, name, container, Math.clamp(tail, 1, 5000), previous, !previous), line -> send(out, ended, SseEmitter.event().data(new Line(name, line))), () -> {
+            open.add(gateway.logs(new ClusterGateway.LogRequest(ns, name, container, Math.clamp(tail, 1, 5000), previous, !previous, null), line -> send(out, ended, SseEmitter.event().data(new Line(name, line))), () -> {
                 if (left.decrementAndGet() == 0) {
                     send(out, ended, SseEmitter.event().name("end").data(""));
                     out.complete();
@@ -70,6 +75,40 @@ class LogController {
             open.forEach(LogController::close);
         });
         return out;
+    }
+
+    /** ended is true when nothing more will come. */
+    record Batch(List<Line> lines, boolean ended) {}
+
+    /**
+     * The same without a stream, for proxies that hold streams back. after has, for each pod in the same order, the time of the last
+     * line the page has, or nothing. Nothing is remembered between two calls, so any backend can answer.
+     */
+    @GetMapping("/since")
+    Batch since(Actor a, @PathVariable String cluster, @PathVariable String ns, @RequestParam List<String> pod, @RequestParam(defaultValue = "") String container,
+                @RequestParam(defaultValue = "200") int tail, @RequestParam(defaultValue = "false") boolean previous, @RequestParam(defaultValue = "") List<String> after) {
+        List<String> pods = few(pod);
+        ClusterGateway gateway = resources.openLogs(a, cluster, ns, pods);
+        List<Line> lines = IntStream.range(0, pods.size()).parallel().boxed().flatMap(i -> {
+            Instant last = i < after.size() ? time(after.get(i)) : null;
+            List<Line> own = Collections.synchronizedList(new ArrayList<>());
+            close(gateway.logs(new ClusterGateway.LogRequest(ns, pods.get(i), container, last == null ? Math.clamp(tail, 1, 5000) : 5000, previous, false, last), line -> {
+                Instant at = time(line.split(" ", 2)[0]);
+                if (last == null || at != null && at.isAfter(last)) {
+                    own.add(new Line(pods.get(i), line));
+                }
+            }, () -> { }));
+            return own.stream();
+        }).toList();
+        return new Batch(lines, previous);
+    }
+
+    private static Instant time(String s) {
+        try {
+            return s.isEmpty() ? null : Instant.parse(s);
+        } catch (DateTimeParseException e) {
+            return null;
+        }
     }
 
     private static void send(SseEmitter out, AtomicBoolean ended, SseEmitter.SseEventBuilder event) {
@@ -104,7 +143,7 @@ class LogController {
         ClusterGateway gateway = resources.openLogs(a, cluster, ns, List.of(pod));
         StringBuffer text = new StringBuffer();
         CountDownLatch done = new CountDownLatch(1);
-        Closeable c = gateway.logs(new ClusterGateway.LogRequest(ns, pod, container, Math.clamp(tail, 1, 5000), previous, false), line -> text.append(line).append('\n'), done::countDown);
+        Closeable c = gateway.logs(new ClusterGateway.LogRequest(ns, pod, container, Math.clamp(tail, 1, 5000), previous, false, null), line -> text.append(line).append('\n'), done::countDown);
         done.await(15, TimeUnit.SECONDS);
         close(c);
         return text.toString();

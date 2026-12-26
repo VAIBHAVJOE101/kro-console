@@ -38,8 +38,8 @@ async function send(method, path, body, headers = {}) {
 export const api = {
   get: (path, headers) => send('GET', path, undefined, headers),
   post: (path, body = {}, headers) => send('POST', path, body, headers),
-  put: (path, body, headers) => send('PUT', path, body, headers),
-  delete: (path, headers) => send('DELETE', path, undefined, headers),
+  // Some networks in front of the console, Akamai among them, refuse PUT and DELETE. So everything that changes something is a POST.
+  delete: (path, headers) => send('POST', `${path}/delete`, {}, headers),
 };
 
 /** Builds a query string. Empty values are left out and arrays repeat the name. */

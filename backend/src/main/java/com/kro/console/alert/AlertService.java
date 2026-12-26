@@ -8,6 +8,7 @@ import com.kro.console.audit.AuditEvent;
 import com.kro.console.audit.AuditLog;
 import com.kro.console.cluster.ClusterRegistry;
 import com.kro.console.cluster.ClusterStore;
+import com.kro.console.settings.SettingsStore;
 import com.kro.console.support.ApiException;
 import java.sql.Timestamp;
 import java.time.Duration;
@@ -26,16 +27,17 @@ import org.springframework.stereotype.Service;
 @Service
 public class AlertService {
     private static final Duration SILENCE = Duration.ofHours(2);
-    private static final Duration TOKEN_WARNING = Duration.ofDays(14);
     private static final Duration REMEMBER = Duration.ofHours(24);
     private final ClusterRegistry registry;
     private final ClusterStore clusters;
     private final AccessPolicy policy;
     private final AuditLog audit;
     private final JdbcClient db;
+    private final SettingsStore settings;
     private final Map<String, Map<String, Alert>> seen = new ConcurrentHashMap<>();
 
-    public AlertService(ClusterRegistry registry, ClusterStore clusters, AccessPolicy policy, AuditLog audit, JdbcClient db) {
+    public AlertService(ClusterRegistry registry, ClusterStore clusters, AccessPolicy policy, AuditLog audit, JdbcClient db, SettingsStore settings) {
+        this.settings = settings;
         this.registry = registry;
         this.clusters = clusters;
         this.policy = policy;
@@ -73,15 +75,16 @@ public class AlertService {
         }
     }
 
-    /** Starts two weeks ahead, so the token can be replaced before the cluster goes dark. */
-    private static Optional<Alert> expiringToken(ClusterStore.Cluster c) {
+    /** Starts early, two weeks ahead unless the settings say otherwise, so the token can be replaced before the cluster goes dark. */
+    private Optional<Alert> expiringToken(ClusterStore.Cluster c) {
+        Duration warning = Duration.ofDays(settings.limits().tokenDays());
         Instant end = c.tokenExpiresAt();
-        if (end == null || end.minus(TOKEN_WARNING).isAfter(Instant.now())) {
+        if (end == null || end.minus(warning).isAfter(Instant.now())) {
             return Optional.empty();
         }
         boolean over = end.isBefore(Instant.now());
         long days = Duration.between(Instant.now(), end).toDays();
-        Instant since = end.minus(TOKEN_WARNING);
+        Instant since = end.minus(warning);
         return Optional.of(new Alert("token-" + c.id() + "-" + end.getEpochSecond(), over || days < 2 ? "critical" : "warning", over ? "The cluster token has expired" : "The cluster token expires " + (days < 1 ? "today" : days == 1 ? "tomorrow" : "in " + days + " days"),
                 "The console connects to " + c.id() + " with a service account token that ends on " + end.toString().substring(0, 10) + ".", c.id(), "", "ClusterTokenExpiring", List.of(), "firing",
                 since.isBefore(c.credentialsAt()) ? c.credentialsAt() : since, null, null, null, null, "Create a new token, then choose Replace token in the cluster's menu.", "Open the cluster", List.of()));

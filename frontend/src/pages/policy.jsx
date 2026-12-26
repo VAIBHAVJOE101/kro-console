@@ -99,7 +99,7 @@ function PolicyForm({ old, scope: given, start }) {
     setState({ busy: true });
     try {
       const body = { ...scope, rules: r };
-      await (old ? api.put(`/optimize/policies/${old.id}`, body) : api.post('/optimize/policies', body));
+      await (old ? api.post(`/optimize/policies/${old.id}`, body) : api.post('/optimize/policies', body));
       closeModal();
       toast('ok', 'Policy saved', true);
       refresh();
@@ -144,7 +144,7 @@ function PolicyForm({ old, scope: given, start }) {
             </div>
             <Toggle on={!!r.window} onChange={on => set({ window: on ? NIGHT() : null })} label="Only at certain times" detail="Resizing waits for these hours" />
             {r.window && <Hours label="Hours for changes" value={r.window} onChange={window => set({ window })} />}
-            <Note>Each resize is watched for 15 minutes. If its pods stop being ready or run out of memory, the old size comes back and the workload is left alone for 7 days. It runs with your access and stops if you lose it.</Note>
+            <Note>Each resize is watched for a while. If its pods stop being ready or run out of memory, the old size comes back and the workload is left alone for some days. Both times are under Settings, System. It runs with your access and stops if you lose it.</Note>
           </>
         )}
         {state.error && <div role="alert" style={{ marginTop: '1rem' }}><Note tone="bad">{state.error}</Note></div>}

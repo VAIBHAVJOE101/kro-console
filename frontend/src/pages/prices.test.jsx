@@ -12,16 +12,16 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 it('saves a pool price and keeps prices of pools it cannot see', async () => {
-  const put = vi.spyOn(api, 'put').mockResolvedValue();
+  const post = vi.spyOn(api, 'post').mockResolvedValue();
   fireEvent.change(await screen.findByLabelText('Price for general on c1'), { target: { value: '0.5' } });
   fireEvent.change(screen.getByLabelText('Price for old'), { target: { value: '' } });
   fireEvent.click(screen.getByText('Save prices'));
-  await waitFor(() => expect(put).toHaveBeenCalledWith('/optimize/prices', { ...prices, nodes: {}, pools: { 'gone/pool': 3, 'c1/general': 0.5 } }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/optimize/prices', { ...prices, nodes: {}, pools: { 'gone/pool': 3, 'c1/general': 0.5 } }));
 });
 it('asks for a rate before changing the currency', async () => {
-  const put = vi.spyOn(api, 'put').mockResolvedValue();
+  const post = vi.spyOn(api, 'post').mockResolvedValue();
   fireEvent.change(await screen.findByRole('combobox', { name: /Currency/ }), { target: { value: 'INR' } });
   fireEvent.change(screen.getByLabelText(/1 USD in INR/), { target: { value: '80' } });
   fireEvent.click(screen.getByText('Change to INR'));
-  await waitFor(() => expect(put).toHaveBeenCalledWith('/optimize/currency', { currency: 'INR', rate: 80, budgets: true }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/optimize/currency', { currency: 'INR', rate: 80, budgets: true }));
 });

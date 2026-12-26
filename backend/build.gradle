@@ -48,6 +48,10 @@ tasks.withType(JavaCompile).configureEach {
     options.compilerArgs << '-parameters'
 }
 
+tasks.withType(Test).configureEach {
+    inputs.dir('../deploy') // the tests read these files
+}
+
 tasks.named('test') {
     useJUnitPlatform()
     maxParallelForks = 2

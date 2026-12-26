@@ -7,9 +7,11 @@ import { age, clock, combine, count, DAY, mean, mebibytes, METRICS, plural, sum 
 import { prefs, view } from '../lib/store.js';
 import { bySeverity, NO_ALERT_ACCESS, openAlert, SEVERITIES, SeverityName, SeverityTile, useAlertActions } from './alerts.jsx';
 import { NamespaceLink, namespaceUse, now, trendOf } from './clusters.jsx';
+import { NoGateway } from './Traffic.jsx';
 
 const TITLES = { err: 'pulse', p95: 'clock', cpu: 'chart', mem: 'disk', rps: 'net', net: 'out' };
 const ALL_METRICS = Object.keys(TITLES);
+const GATEWAY = ['rps', 'err', 'p95'];
 
 export function Monitoring({ tab = 'metrics' }) {
   const navigate = useNavigate();
@@ -36,6 +38,7 @@ function Metrics({ clusters, healthy }) {
   const metrics = useMetrics(ALL_METRICS, on.map(c => c.id), range);
   const highest = metric => on.filter(c => c.now[metric] != null).reduce((a, c) => (!a || c.now[metric] > a.now[metric] ? c : a), null);
   const figure = (label, value, unit, detail, icon, tint, metric, reduce, color) => <Kpi key={label} label={label} value={<>{value}<small>{unit}</small></>} detail={detail} icon={icon} tint={tint}><Trend data={trendOf(on, metric, reduce)} color={color} /></Kpi>;
+  const noGateway = metrics.data && !GATEWAY.some(m => on.some(c => metrics.data[m]?.[c.id]?.length));
   const worstError = highest('err');
   const slowest = highest('p95');
   const cpu = now(on, 'cpu');
@@ -64,7 +67,8 @@ function Metrics({ clusters, healthy }) {
           </div>
           {metrics.error && <Failed error={metrics.error} retry={metrics.refetch} />}
           <div className="grid g2">
-            {ALL_METRICS.map(m => {
+            {noGateway && <Card icon="net" title="Requests, errors and latency"><NoGateway /></Card>}
+            {ALL_METRICS.filter(m => !noGateway || !GATEWAY.includes(m)).map(m => {
               const { title, format, max, threshold } = METRICS[m];
               return <Card key={m} icon={TITLES[m]} title={title} sub={on.length === 1 ? on[0].id : ''}><LineChart title={`${title} by cluster`} height={200} format={format} max={max} threshold={threshold} loading={metrics.isPending} series={on.map(c => ({ name: c.id, color: clusterColor(clusters, c.id), data: metrics.data?.[m]?.[c.id] }))} /></Card>;
             })}

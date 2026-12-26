@@ -1,0 +1,13 @@
+# Only what the backend needs before it can read the Settings page, which holds everything else.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kro-console
+  namespace: kro-console
+data:
+  KRO_DB_URL: jdbc:postgresql://postgres.example.com:5432/kro?sslmode=verify-full
+  # Become platform admin on first sign-in, for example github:octocat or entra:me@example.com
+  KRO_ADMINS: ""
+  # JSON log lines, with every audit entry among them
+  LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+  KRO_AUDIT_STDOUT: info

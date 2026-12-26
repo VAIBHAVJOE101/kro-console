@@ -9,10 +9,8 @@ import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -78,7 +76,7 @@ class SettingsTest extends DatabaseTest {
     }
 
     private void save(String section, Object body) throws Exception {
-        mvc.perform(as("asha", put("/api/settings/" + section)).content(Json.write(body))).andExpect(status().isNoContent());
+        mvc.perform(as("asha", post("/api/settings/" + section)).content(Json.write(body))).andExpect(status().isNoContent());
     }
 
     private static void eventually(BooleanSupplier check) throws InterruptedException {
@@ -98,14 +96,14 @@ class SettingsTest extends DatabaseTest {
         mvc.perform(as("asha", post("/api/subscriptions")).content(body.formatted("payments"))).andExpect(status().isConflict());
         mvc.perform(as("asha", get("/api/fleet"))).andExpect(jsonPath("$.subscriptions[*].id", hasItem(id))).andExpect(jsonPath("$.tenants[*].name", hasItem("Test tenant")));
         mvc.perform(as("mei", get("/api/fleet"))).andExpect(jsonPath("$.subscriptions[*].id", not(hasItem(id))));
-        mvc.perform(as("asha", put("/api/subscriptions/" + id)).content("{\"name\":\"Payments EU\",\"newTenant\":\"Other tenant\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.name", is("Payments EU")));
+        mvc.perform(as("asha", post("/api/subscriptions/" + id)).content("{\"name\":\"Payments EU\",\"newTenant\":\"Other tenant\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.name", is("Payments EU")));
         mvc.perform(as("asha", get("/api/fleet"))).andExpect(jsonPath("$.tenants[*].name", not(hasItem("Test tenant"))));
 
         mvc.perform(as("asha", post("/api/access/grants")).content("{\"who\":\"user:lars\",\"role\":\"viewer\",\"scope\":{\"sub\":\"" + id + "\"}}")).andExpect(status().is2xxSuccessful());
-        mvc.perform(as("asha", delete("/api/subscriptions/" + id))).andExpect(status().isNoContent());
+        mvc.perform(as("asha", post("/api/subscriptions/" + id + "/delete"))).andExpect(status().isNoContent());
         assertThat(access.grants()).noneMatch(g -> g.scope().sub().equals(id));
         String used = db.sql("select subscription from cluster fetch first 1 rows only").query(String.class).single();
-        mvc.perform(as("asha", delete("/api/subscriptions/" + used))).andExpect(status().isConflict());
+        mvc.perform(as("asha", post("/api/subscriptions/" + used + "/delete"))).andExpect(status().isConflict());
         mvc.perform(as("asha", get("/api/audit").param("object", "Payments EU"))).andExpect(jsonPath("$[0].event.action", is("Removed subscription")));
     }
 
@@ -115,7 +113,7 @@ class SettingsTest extends DatabaseTest {
     void settingsAreForAdministratorsAndNeverShowSecrets() throws Exception {
         for (String person : List.of("mei", "tomas", "farah", "lars")) {
             mvc.perform(as(person, get("/api/settings"))).andExpect(status().isForbidden());
-            mvc.perform(as(person, put("/api/settings/teams")).content("{\"enabled\":false}")).andExpect(status().isForbidden());
+            mvc.perform(as(person, post("/api/settings/teams")).content("{\"enabled\":false}")).andExpect(status().isForbidden());
         }
         gitHub("viewer", "acme");
         save("teams", Map.of("enabled", true, "webhook", hook.url() + "/hook?sig=very-private"));
@@ -130,17 +128,17 @@ class SettingsTest extends DatabaseTest {
     @Test
     void unsafeSettingsAreRefused() throws Exception {
         for (String address : List.of("https://example.com/hook", "http://prod-1.westeurope.logic.azure.com/x", "https://acme.webhook.office.com/x", "https://x@prod-1.westeurope.logic.azure.com.example.com/", "nonsense")) {
-            mvc.perform(as("asha", put("/api/settings/teams")).content(Json.write(Map.of("enabled", true, "webhook", address)))).andExpect(status().isBadRequest());
+            mvc.perform(as("asha", post("/api/settings/teams")).content(Json.write(Map.of("enabled", true, "webhook", address)))).andExpect(status().isBadRequest());
         }
         save("teams", Map.of("enabled", false, "webhook", "https://prod-1.westeurope.logic.azure.com:443/workflows/x"));
-        mvc.perform(as("asha", put("/api/settings/github")).content("{\"enabled\":true,\"clientId\":\"a\",\"clientSecret\":\"b\",\"organizations\":[]}")).andExpect(status().isBadRequest());
-        mvc.perform(as("asha", put("/api/settings/github")).content("{\"enabled\":true,\"clientId\":\"a\",\"clientSecret\":\"b\",\"organizations\":[\"a/../b\"]}")).andExpect(status().isBadRequest());
-        mvc.perform(as("asha", put("/api/settings/github")).content("{\"enabled\":true,\"clientId\":\"a\",\"clientSecret\":\"b\",\"organizations\":[\"acme\"],\"role\":\"admin\"}")).andExpect(status().isBadRequest());
+        mvc.perform(as("asha", post("/api/settings/github")).content("{\"enabled\":true,\"clientId\":\"a\",\"clientSecret\":\"b\",\"organizations\":[]}")).andExpect(status().isBadRequest());
+        mvc.perform(as("asha", post("/api/settings/github")).content("{\"enabled\":true,\"clientId\":\"a\",\"clientSecret\":\"b\",\"organizations\":[\"a/../b\"]}")).andExpect(status().isBadRequest());
+        mvc.perform(as("asha", post("/api/settings/github")).content("{\"enabled\":true,\"clientId\":\"a\",\"clientSecret\":\"b\",\"organizations\":[\"acme\"],\"role\":\"admin\"}")).andExpect(status().isBadRequest());
         String email = "{\"enabled\":true,\"host\":\"%s\",\"port\":25,\"security\":\"%s\",\"user\":\"u\",\"password\":\"%s\",\"from\":\"kro@example.com\",\"to\":[\"ops@example.com\"]}";
-        mvc.perform(as("asha", put("/api/settings/email")).content(email.formatted("127.0.0.1", "none", "p"))).andExpect(status().isBadRequest());
-        mvc.perform(as("asha", put("/api/settings/email")).content(email.formatted("169.254.169.254", "tls", "p"))).andExpect(status().isBadRequest());
-        mvc.perform(as("asha", put("/api/settings/email")).content(email.formatted("127.0.0.1", "tls", "p"))).andExpect(status().isNoContent());
-        mvc.perform(as("asha", put("/api/settings/email")).content(email.formatted("localhost", "tls", ""))).andExpect(status().isBadRequest()); // the stored password stays with its server
+        mvc.perform(as("asha", post("/api/settings/email")).content(email.formatted("127.0.0.1", "none", "p"))).andExpect(status().isBadRequest());
+        mvc.perform(as("asha", post("/api/settings/email")).content(email.formatted("169.254.169.254", "tls", "p"))).andExpect(status().isBadRequest());
+        mvc.perform(as("asha", post("/api/settings/email")).content(email.formatted("127.0.0.1", "tls", "p"))).andExpect(status().isNoContent());
+        mvc.perform(as("asha", post("/api/settings/email")).content(email.formatted("localhost", "tls", ""))).andExpect(status().isBadRequest()); // the stored password stays with its server
     }
 
     // ---- GitHub ----
@@ -177,10 +175,10 @@ class SettingsTest extends DatabaseTest {
         mvc.perform(get("/api/session").cookie(session)).andExpect(jsonPath("$.person.id", is("github:501"))).andExpect(jsonPath("$.person.mail", is("octo@example.com")));
         assertThat(access.person("github:501").orElseThrow().groups()).containsExactlyInAnyOrder("github:acme", "github:acme/ops");
         mvc.perform(get("/api/clusters/aks-retail-prod-cin/resources/pods").cookie(session)).andExpect(status().isOk());
-        mvc.perform(delete("/api/clusters/aks-retail-prod-cin/resources/deployments/checkout/checkout-api").cookie(session).with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post("/api/clusters/aks-retail-prod-cin/resources/deployments/checkout/checkout-api/delete").cookie(session).with(csrf())).andExpect(status().isForbidden());
 
         String grant = access.grants().stream().filter(g -> g.who().equals("group:github:acme")).findFirst().orElseThrow().id();
-        mvc.perform(as("asha", delete("/api/access/grants/" + grant))).andExpect(status().isConflict());
+        mvc.perform(as("asha", post("/api/access/grants/" + grant + "/delete"))).andExpect(status().isConflict());
         gitHub("", "Acme"); // no default role
         mvc.perform(get("/api/clusters/aks-retail-prod-cin/resources/pods").cookie(session)).andExpect(status().isForbidden());
     }
@@ -272,7 +270,7 @@ class SettingsTest extends DatabaseTest {
         mvc.perform(as("mei", get("/api/session"))).andExpect(jsonPath("$.mayRequest", is(true)));
         String own = Json.readMap(mvc.perform(as("asha", post("/api/requests")).content(body.formatted("operator"))).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("id").toString();
         mvc.perform(as("asha", post("/api/requests/" + own + "/approve")).content("{}")).andExpect(status().isForbidden());
-        mvc.perform(as("asha", delete("/api/requests/" + own))).andExpect(status().isNoContent());
+        mvc.perform(as("asha", post("/api/requests/" + own + "/delete"))).andExpect(status().isNoContent());
         save("requests", Map.of("enabled", false, "who", List.of()));
         mvc.perform(as("mei", post("/api/requests")).content(body.formatted("operator"))).andExpect(status().isForbidden());
     }

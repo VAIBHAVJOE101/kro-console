@@ -23,11 +23,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -73,7 +71,7 @@ class SubscriptionController {
         return s;
     }
 
-    @PutMapping("/subscriptions/{id}")
+    @PostMapping("/subscriptions/{id}")
     synchronized ClusterStore.Subscription change(Actor a, @PathVariable String id, @Valid @RequestBody Body body) {
         ClusterStore.Subscription old = find(id);
         guard.platform(a, "onboard", Target.PLATFORM, "change subscription " + old.name());
@@ -85,7 +83,7 @@ class SubscriptionController {
         return s;
     }
 
-    @DeleteMapping("/subscriptions/{id}")
+    @PostMapping("/subscriptions/{id}/delete")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     synchronized void remove(Actor a, @PathVariable String id) {
         ClusterStore.Subscription old = find(id);

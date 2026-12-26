@@ -52,7 +52,7 @@ function ReplaceToken({ cluster: c }) {
     if (!token.trim() || state.busy) return;
     setState({ busy: true });
     try {
-      setState({ probe: await api.put(`/clusters/${c.id}/credentials`, { token, certificate }) });
+      setState({ probe: await api.post(`/clusters/${c.id}/credentials`, { token, certificate }) });
       setToken('');
       toast('ok', `Token of ${c.id} replaced`, true);
       refresh();

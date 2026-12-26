@@ -11,6 +11,7 @@ import { containersOf, describeKind, eventTime, kindIcon, kindTint, memoryLimit,
 import { revisionOf, revisions } from '../lib/kubectl.js';
 import { createStore, view } from '../lib/store.js';
 import { manifest, toYaml } from '../lib/yaml.js';
+import { Traffic } from './Traffic.jsx';
 
 const open = createStore({ tab: 'overview' }); // stays the same from one object to the next
 
@@ -40,10 +41,10 @@ function Details({ cluster, kind, o, detail, close }) {
     .toSorted((a, b) => new Date(eventTime(b)) - new Date(eventTime(a))).slice(0, 40);
   const history = kind.kind === 'Deployment' && serves('replicasets');
   const measured = kind.kind === 'Pod' || kind.workload || kind.node;
-  const tabs = [['overview', 'Overview'], hasPods && pods.length > 0 && ['pods', `Pods ${pods.length}`], measured && ['metrics', 'Metrics'], history && ['history', 'Rollouts'], ['yaml', 'YAML'], ['events', `Events${events.length ? ` ${events.length}` : ''}`], ['activity', 'Activity']].filter(Boolean);
+  const tabs = [['overview', 'Overview'], hasPods && pods.length > 0 && ['pods', `Pods ${pods.length}`], measured && ['metrics', 'Metrics'], kind.workload && pods.length > 0 && ['traffic', 'Traffic'], history && ['history', 'Rollouts'], ['yaml', 'YAML'], ['events', `Events${events.length ? ` ${events.length}` : ''}`], ['activity', 'Activity']].filter(Boolean);
   const shown = tabs.some(t => t[0] === tab) ? tab : 'overview';
   const props = { cluster, kind, o, pods, events, actions, detail };
-  const View = { overview: Overview, pods: Pods, metrics: Metrics, history: History, yaml: Yaml, events: Events, activity: Activity }[shown];
+  const View = { overview: Overview, pods: Pods, metrics: Metrics, traffic: Traffic, history: History, yaml: Yaml, events: Events, activity: Activity }[shown];
   const button = (icon, label, run, verb, cls = '') => <Button key={label} icon={icon} className={`sm ${cls}`} onClick={run} deny={actions.deny(verb, kind, o)}>{label}</Button>;
   return (
     <>

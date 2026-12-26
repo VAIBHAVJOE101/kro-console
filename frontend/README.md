@@ -26,7 +26,7 @@ if (pods.isPending) return <PageSkeleton />;
 return pods.data.map(p => <div key={p.metadata.uid}>{p.metadata.name}</div>);
 ```
 
-Logs arrive over server-sent events (`src/tools/Logs.jsx`) and the shell uses a WebSocket (`src/tools/Shell.jsx`). There is no sample data here: sample or real, it all comes from the backend.
+Logs arrive over server-sent events (`src/lib/follow.js`) and the shell uses a WebSocket (`src/lib/shell.js`). Both also work with short requests when an administrator chooses Polling under Settings, System. Changes are always sent as POST, because some networks refuse PUT and DELETE. There is no sample data here: sample or real, it all comes from the backend.
 
 Buttons a person may not use are greyed out by `src/lib/access.js`. That is only for convenience. The backend checks every request again.
 

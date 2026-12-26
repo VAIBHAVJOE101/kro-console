@@ -8,10 +8,8 @@ import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -61,7 +59,7 @@ class OnboardingTest extends DatabaseTest {
 
     @AfterEach
     void stop() throws Exception {
-        mvc.perform(as("asha", delete("/api/clusters/" + ID)));
+        mvc.perform(as("asha", post("/api/clusters/" + ID + "/delete")));
         server.close();
     }
 
@@ -105,8 +103,8 @@ class OnboardingTest extends DatabaseTest {
         connect();
         String old = server.token;
         server.token = token("rotated", Duration.ofDays(90)); // the old one is now revoked
-        mvc.perform(as("asha", put("/api/clusters/" + ID + "/credentials")).content(Json.write(Map.of("token", old)))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail", containsString("did not accept")));
-        mvc.perform(as("asha", put("/api/clusters/" + ID + "/credentials")).content(Json.write(Map.of("token", server.token)))).andExpect(status().isOk()).andExpect(jsonPath("$.account", is("kro-system/rotated")));
+        mvc.perform(as("asha", post("/api/clusters/" + ID + "/credentials")).content(Json.write(Map.of("token", old)))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail", containsString("did not accept")));
+        mvc.perform(as("asha", post("/api/clusters/" + ID + "/credentials")).content(Json.write(Map.of("token", server.token)))).andExpect(status().isOk()).andExpect(jsonPath("$.account", is("kro-system/rotated")));
         mvc.perform(as("asha", get("/api/clusters/" + ID + "/resources/pods"))).andExpect(status().isOk());
     }
 
@@ -128,7 +126,7 @@ class OnboardingTest extends DatabaseTest {
     void disconnectingRemovesGrantsOnTheCluster() throws Exception {
         connect();
         assertThat(access.grants()).anyMatch(g -> ID.equals(g.scope().cluster()));
-        mvc.perform(as("asha", delete("/api/clusters/" + ID))).andExpect(status().isNoContent());
+        mvc.perform(as("asha", post("/api/clusters/" + ID + "/delete"))).andExpect(status().isNoContent());
         assertThat(access.grants()).noneMatch(g -> ID.equals(g.scope().cluster()));
     }
 

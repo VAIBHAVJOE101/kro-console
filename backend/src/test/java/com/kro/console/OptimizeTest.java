@@ -6,10 +6,8 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -138,7 +136,7 @@ class OptimizeTest extends DatabaseTest {
         String web = add(policy("storefront", "web", rules("automatic", null)));
         assertThat(workload(DEV, "web").mode()).isEqualTo("automatic");
         assertThat(workload(DEV, "cart").mode()).isEqualTo("recommend");
-        mvc.perform(as("asha", delete("/api/optimize/policies/" + web))).andExpect(status().isNoContent());
+        mvc.perform(as("asha", post("/api/optimize/policies/" + web + "/delete"))).andExpect(status().isNoContent());
         assertThat(workload(DEV, "web").mode()).isEqualTo("off");
         assertThat(workload(DEV, "web").advice()).isNull();
         mvc.perform(as("asha", post("/api/optimize/policies")).content(policy("", "", rules("off", null)))).andExpect(status().isConflict());
@@ -193,7 +191,7 @@ class OptimizeTest extends DatabaseTest {
         optimizer.round();
         assertThat(replicas(DEV, "catalog", "catalog-api")).isEqualTo(3);
         assertThat(replicas(DEV, "catalog", "image-resizer")).isZero();
-        mvc.perform(as("asha", delete("/api/optimize/policies/" + id))).andExpect(status().isNoContent());
+        mvc.perform(as("asha", post("/api/optimize/policies/" + id + "/delete"))).andExpect(status().isNoContent());
         optimizer.round();
         assertThat(replicas(DEV, "catalog", "image-resizer")).isPositive();
         assertThat(replicas(DEV, "catalog", "catalog-api")).isEqualTo(3);
@@ -214,9 +212,9 @@ class OptimizeTest extends DatabaseTest {
     void pricesNeedTheSettingsPermission() throws Exception {
         String body = "{\"cpu\":0.05,\"memory\":0.006,\"gpu\":1,\"storage\":0.1,\"balancer\":20,\"nodes\":{\"Standard_D4s_v5\":1.5}}";
         double before = analyzer.of(DEV).nodes();
-        mvc.perform(as("tomas", put("/api/optimize/prices")).content(body)).andExpect(status().isForbidden());
-        mvc.perform(as("asha", put("/api/optimize/prices")).content(body.replace("0.05", "-1"))).andExpect(status().isBadRequest());
-        mvc.perform(as("asha", put("/api/optimize/prices")).content(body)).andExpect(status().isNoContent());
+        mvc.perform(as("tomas", post("/api/optimize/prices")).content(body)).andExpect(status().isForbidden());
+        mvc.perform(as("asha", post("/api/optimize/prices")).content(body.replace("0.05", "-1"))).andExpect(status().isBadRequest());
+        mvc.perform(as("asha", post("/api/optimize/prices")).content(body)).andExpect(status().isNoContent());
         assertThat(analyzer.of(DEV).nodes()).isGreaterThan(before);
         db.sql("delete from app_setting where id = 'prices'").update();
     }
@@ -226,8 +224,8 @@ class OptimizeTest extends DatabaseTest {
         String base = "{\"cpu\":0.05,\"memory\":0.006,\"gpu\":1,\"storage\":0.1,\"balancer\":20,\"nodes\":{\"Standard_D8as_v5\":2,\"Standard_D8s_v5\":3},\"pools\":{\"" + PROD + "/general\":1.25},\"discount\":10,\"spotDiscount\":75}";
         try {
             mvc.perform(as("tomas", get("/api/optimize/prices"))).andExpect(status().isForbidden());
-            mvc.perform(as("asha", put("/api/optimize/prices")).content(base.replace("75}", "101}"))).andExpect(status().isBadRequest());
-            mvc.perform(as("asha", put("/api/optimize/prices")).content(base)).andExpect(status().isNoContent());
+            mvc.perform(as("asha", post("/api/optimize/prices")).content(base.replace("75}", "101}"))).andExpect(status().isBadRequest());
+            mvc.perform(as("asha", post("/api/optimize/prices")).content(base)).andExpect(status().isNoContent());
             Map<String, Analyzer.Pool> prod = pools(PROD);
             assertThat(prod.get("general").nodeCost()).isCloseTo(1.25 * 730, within(.01)); // its own price, no discount
             assertThat(prod.get("general").priced()).isEqualTo("pool");
@@ -254,18 +252,18 @@ class OptimizeTest extends DatabaseTest {
         double day = db.sql("select sum(nodes) from cost_day where cluster = 'aks-retail-dev' and day_on < current_date").query(Double.class).single();
         int budget = db.sql("select budget from subscription where id = 'retail-prod'").query(Integer.class).single();
         try {
-            mvc.perform(as("tomas", put("/api/optimize/currency")).content("{\"currency\":\"INR\",\"rate\":80,\"budgets\":true}")).andExpect(status().isForbidden());
-            mvc.perform(as("asha", put("/api/optimize/currency")).content("{\"currency\":\"XYZ\",\"rate\":80,\"budgets\":true}")).andExpect(status().isBadRequest());
-            mvc.perform(as("asha", put("/api/optimize/currency")).content("{\"currency\":\"INR\",\"rate\":0,\"budgets\":true}")).andExpect(status().isBadRequest());
-            mvc.perform(as("asha", put("/api/optimize/currency")).content("{\"currency\":\"INR\",\"rate\":80,\"budgets\":true}")).andExpect(status().isNoContent());
+            mvc.perform(as("tomas", post("/api/optimize/currency")).content("{\"currency\":\"INR\",\"rate\":80,\"budgets\":true}")).andExpect(status().isForbidden());
+            mvc.perform(as("asha", post("/api/optimize/currency")).content("{\"currency\":\"XYZ\",\"rate\":80,\"budgets\":true}")).andExpect(status().isBadRequest());
+            mvc.perform(as("asha", post("/api/optimize/currency")).content("{\"currency\":\"INR\",\"rate\":0,\"budgets\":true}")).andExpect(status().isBadRequest());
+            mvc.perform(as("asha", post("/api/optimize/currency")).content("{\"currency\":\"INR\",\"rate\":80,\"budgets\":true}")).andExpect(status().isNoContent());
             assertThat(analyzer.of(DEV).nodes()).isCloseTo(bill * 80, within(bill * .01));
             assertThat(db.sql("select sum(nodes) from cost_day where cluster = 'aks-retail-dev' and day_on < current_date").query(Double.class).single()).isCloseTo(day * 80, within(day * .01));
             assertThat(db.sql("select budget from subscription where id = 'retail-prod'").query(Integer.class).single()).isEqualTo(budget * 80);
             mvc.perform(as("tomas", get("/api/session"))).andExpect(jsonPath("$.currency", is("INR")));
-            mvc.perform(as("asha", put("/api/optimize/currency")).content("{\"currency\":\"INR\",\"rate\":80,\"budgets\":true}")).andExpect(status().isConflict()); // not twice
-            mvc.perform(as("asha", put("/api/optimize/prices")).content("{\"cpu\":0.05,\"memory\":0.006,\"gpu\":1,\"storage\":0.1,\"balancer\":20,\"currency\":\"USD\"}")).andExpect(status().isConflict());
+            mvc.perform(as("asha", post("/api/optimize/currency")).content("{\"currency\":\"INR\",\"rate\":80,\"budgets\":true}")).andExpect(status().isConflict()); // not twice
+            mvc.perform(as("asha", post("/api/optimize/prices")).content("{\"cpu\":0.05,\"memory\":0.006,\"gpu\":1,\"storage\":0.1,\"balancer\":20,\"currency\":\"USD\"}")).andExpect(status().isConflict());
         } finally {
-            mvc.perform(as("asha", put("/api/optimize/currency")).content("{\"currency\":\"USD\",\"rate\":0.0125,\"budgets\":true}"));
+            mvc.perform(as("asha", post("/api/optimize/currency")).content("{\"currency\":\"USD\",\"rate\":0.0125,\"budgets\":true}"));
             db.sql("delete from app_setting where id = 'prices'").update();
         }
     }

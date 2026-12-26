@@ -43,11 +43,9 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -103,7 +101,7 @@ class OptimizeController {
 
     record Budget(String subscription, String name, double forecast, int budget) {}
 
-    record Overview(List<ClusterCost> clusters, List<Row> rows, int more, List<NamespaceCost> namespaces, List<Analyzer.Unused> unused, List<UsageStore.Day> days, List<Budget> budgets, double saved) {}
+    record Overview(List<ClusterCost> clusters, List<Row> rows, int more, List<NamespaceCost> namespaces, List<Analyzer.Unused> unused, List<UsageStore.Day> days, List<Budget> budgets, double saved, int hoursNeeded) {}
 
     private record Part(ClusterStore.Cluster cluster, ClusterCost cost, List<Row> rows, List<NamespaceCost> namespaces, List<Analyzer.Unused> unused) {}
 
@@ -122,7 +120,7 @@ class OptimizeController {
         audit.appendRead(AuditEvent.by(a).read("Viewed costs").on(cluster, "", "", "").build());
         return new Overview(parts.stream().map(Part::cost).toList(), rows.stream().limit(ROWS).toList(), Math.max(0, rows.size() - ROWS), parts.stream().flatMap(p -> p.namespaces.stream()).sorted(Comparator.comparingDouble(n -> -n.cost)).toList(),
                 parts.stream().flatMap(p -> p.unused.stream()).sorted(Comparator.comparingDouble(u -> -u.cost())).limit(ROWS).toList(), usage.days(30).stream().filter(d -> wholeBill.contains(d.cluster())).toList(),
-                budgets(parts), Optimizer.saved(runs.stream().filter(r -> cluster.isEmpty() || r.cluster().equals(cluster)).toList()));
+                budgets(parts), Optimizer.saved(runs.stream().filter(r -> cluster.isEmpty() || r.cluster().equals(cluster)).toList()), settings.limits().suggestHours());
     }
 
     private static Part silent(ClusterStore.Cluster c) {
@@ -264,7 +262,7 @@ class OptimizeController {
         return p;
     }
 
-    @PutMapping("/policies/{id}")
+    @PostMapping("/policies/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void change(Actor a, @PathVariable String id, @Valid @RequestBody PolicyBody body) {
         Policy old = found(a, id);
@@ -274,7 +272,7 @@ class OptimizeController {
         changed(a, p, "Changed an optimization policy", yaml(old), yaml(p));
     }
 
-    @DeleteMapping("/policies/{id}")
+    @PostMapping("/policies/{id}/delete")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void remove(Actor a, @PathVariable String id) {
         Policy old = found(a, id);
@@ -354,7 +352,7 @@ class OptimizeController {
         return new PriceView(settings.prices(), pools, silent);
     }
 
-    @PutMapping("/prices")
+    @PostMapping("/prices")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     synchronized void prices(Actor a, @RequestBody Prices body) {
         guard.platform(a, "settings", Target.PLATFORM, "change prices");
@@ -382,7 +380,7 @@ class OptimizeController {
     record CurrencyBody(@NotBlank String currency, @NotNull Double rate, boolean budgets) {}
 
     /** rate is what one unit of the old currency is worth in the new one. Prices and recorded amounts are converted with it. */
-    @PutMapping("/currency")
+    @PostMapping("/currency")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     synchronized void currency(Actor a, @Valid @RequestBody CurrencyBody body) {
         guard.platform(a, "settings", Target.PLATFORM, "change the currency");

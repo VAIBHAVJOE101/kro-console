@@ -25,11 +25,9 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -74,7 +72,7 @@ class AccessController {
         return grants.grant(a, body.who, body.role, body.scope, body.hours, body.reason);
     }
 
-    @DeleteMapping("/grants/{id}")
+    @PostMapping("/grants/{id}/delete")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     synchronized void revoke(Actor a, @PathVariable String id) {
         Grant g = store.grants().stream().filter(x -> x.id().equals(id)).findFirst().orElseThrow(() -> ApiException.notFound("This grant is already gone."));
@@ -104,7 +102,7 @@ class AccessController {
         return save(a, UUID.randomUUID().toString(), body, "Created role " + body.name.trim(), null);
     }
 
-    @PutMapping("/roles/{id}")
+    @PostMapping("/roles/{id}")
     Role change(Actor a, @PathVariable String id, @Valid @RequestBody RoleBody body) {
         Role old = custom(a, id, "change");
         return save(a, id, body, "Changed role " + old.name(), old);
@@ -137,7 +135,7 @@ class AccessController {
         return role;
     }
 
-    @DeleteMapping("/roles/{id}")
+    @PostMapping("/roles/{id}/delete")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(Actor a, @PathVariable String id) {
         Role role = custom(a, id, "delete");

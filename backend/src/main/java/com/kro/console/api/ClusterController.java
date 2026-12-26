@@ -133,6 +133,20 @@ class ClusterController {
         return Map.of("cpu", g.objectSeries(node, ns, names, "cpu", range(range), n), "mem", g.objectSeries(node, ns, names, "mem", range(range), n));
     }
 
+    /** Requests, network and Kafka figures of one workload, as far as somebody measures them. */
+    @GetMapping("/clusters/{cluster}/traffic")
+    ClusterGateway.Traffic traffic(Actor a, @PathVariable String cluster, @RequestParam String ns, @RequestParam String workload, @RequestParam List<String> pod, @RequestParam(defaultValue = "") String group,
+                                   @RequestParam(defaultValue = "3600") int range, @RequestParam(defaultValue = "60") int points) {
+        ClusterStore.Cluster c = guard.cluster(a, cluster);
+        if (!workload.matches("[a-z0-9.-]{1,253}") || !group.matches("[A-Za-z0-9._-]{0,249}")) {
+            throw ApiException.badRequest("That is not the name of a workload or a consumer group.");
+        }
+        ClusterGateway g = registry.gateway(cluster);
+        Set<String> visible = resources.peek(a.person(), c, g, "pods").stream().filter(o -> K8s.namespace(o).equals(ns) && (K8s.name(o).startsWith(workload + "-") || K8s.name(o).equals(workload))).map(K8s::name).collect(Collectors.toSet());
+        List<String> names = pod.stream().filter(visible::contains).sorted().limit(200).toList();
+        return names.isEmpty() ? new ClusterGateway.Traffic(c.prometheusUrl() != null || c.source().equals(ClusterStore.SAMPLE), null, Map.of()) : g.traffic(ns, workload, names, group, range(range), Math.clamp(points, 2, 200));
+    }
+
     @GetMapping("/search")
     List<FleetService.Hit> search(Actor a, @RequestParam String q) {
         return q.trim().length() < 2 ? List.of() : fleet.search(a.person(), q.trim().toLowerCase());

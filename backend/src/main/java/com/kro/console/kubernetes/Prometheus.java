@@ -1,5 +1,6 @@
 package com.kro.console.kubernetes;
 
+import com.kro.console.cluster.ClusterGateway;
 import com.kro.console.cluster.K8s;
 import com.kro.console.support.Json;
 import java.net.URI;
@@ -39,6 +40,30 @@ final class Prometheus {
             }
         }
         return out;
+    }
+
+    /** Tries one query and passes on what Prometheus says about it. */
+    ClusterGateway.Answer ask(String query) {
+        try {
+            HttpResponse<String> r = HTTP.send(HttpRequest.newBuilder(URI.create(url + "/api/v1/query?query=" + URLEncoder.encode(query, StandardCharsets.UTF_8))).timeout(Duration.ofSeconds(10)).build(), HttpResponse.BodyHandlers.ofString());
+            Map<String, Object> body = r.statusCode() == 200 || r.statusCode() == 400 || r.statusCode() == 422 ? Json.readMap(r.body()) : Map.of("error", "Prometheus answered with status " + r.statusCode() + ".");
+            if (body.containsKey("error")) {
+                return new ClusterGateway.Answer(null, K8s.text(body, "error"));
+            }
+            // A scalar is one pair, anything else a list of series.
+            Object value = "scalar".equals(K8s.at(body, "data", "resultType")) ? K8s.at(body, "data", "result", 1) : K8s.at(body, "data", "result", 0, "value", 1);
+            if (value == null) {
+                return new ClusterGateway.Answer(null, "No data. This cluster may not have the metric, or it has another name.");
+            }
+            double n = Double.parseDouble(String.valueOf(value).replace("+Inf", "Infinity").replace("-Inf", "-Infinity"));
+            return Double.isFinite(n) ? new ClusterGateway.Answer(n, null) : new ClusterGateway.Answer(null, "The result is not a number, often because there was no traffic.");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new ClusterGateway.Answer(null, "Interrupted.");
+        } catch (Exception e) {
+            LOG.debug("Prometheus at {} did not answer: {}", url, e.toString());
+            return new ClusterGateway.Answer(null, "Prometheus did not answer.");
+        }
     }
 
     /** Alerts Prometheus says are firing. */

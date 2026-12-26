@@ -9,11 +9,11 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import com.kro.console.settings.SettingsStore;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /** Measures every connected cluster all the time, so that recommendations rest on a week of data and not on one moment. */
@@ -22,15 +22,16 @@ public class UsageSampler {
     private final ClusterRegistry registry;
     private final UsageStore store;
     private final Analyzer analyzer;
+    private final SettingsStore settings;
 
-    UsageSampler(ClusterRegistry registry, UsageStore store, Analyzer analyzer) {
+    UsageSampler(ClusterRegistry registry, UsageStore store, Analyzer analyzer, SettingsStore settings) {
+        this.settings = settings;
         this.registry = registry;
         this.store = store;
         this.analyzer = analyzer;
     }
 
-    @Scheduled(fixedDelay = 120_000, initialDelay = 8_000)
-    void sampleAll() {
+    public void sampleAll() {
         registry.clusters().parallelStream().forEach(c -> {
             try {
                 sample(c);
@@ -101,8 +102,7 @@ public class UsageSampler {
         }
     }
 
-    @Scheduled(fixedDelay = 6 * 3_600_000, initialDelay = 90_000)
-    void forgetOld() {
-        store.forgetOld();
+    public void forgetOld() {
+        store.forgetOld(settings.limits().costDays());
     }
 }

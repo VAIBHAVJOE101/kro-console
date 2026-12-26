@@ -33,11 +33,9 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -165,7 +163,7 @@ class OnboardingController {
     }
 
     /** Replaces the token. It is tested first, so a bad one never cuts off a working cluster. */
-    @PutMapping("/clusters/{cluster}/credentials")
+    @PostMapping("/clusters/{cluster}/credentials")
     KubernetesConnector.Probe replaceToken(Actor a, @PathVariable String cluster, @Valid @RequestBody TokenRequest body) {
         ClusterStore.Cluster c = guard.cluster(a, cluster);
         guard.platform(a, "onboard", Target.PLATFORM, "replace the token of " + cluster);
@@ -253,7 +251,7 @@ class OnboardingController {
         audit.append(AuditEvent.by(a).access("Granted " + access.role(role).map(Role::name).orElse(role) + " to " + group).on(scope.cluster(), "", "", "").note(scope.describe()).build());
     }
 
-    @DeleteMapping("/clusters/{cluster}")
+    @PostMapping("/clusters/{cluster}/delete")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void disconnect(Actor a, @PathVariable String cluster) {
         guard.cluster(a, cluster);

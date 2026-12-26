@@ -2,9 +2,10 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef, useState } from 'react';
-import { query } from '../api/client.js';
+import { useSession } from '../api/hooks.js';
 import { Button, Select } from '../components/ui.jsx';
 import { containersOf } from '../lib/kinds.js';
+import { openShell } from '../lib/shell.js';
 import { prefs } from '../lib/store.js';
 
 function colours() {
@@ -13,13 +14,14 @@ function colours() {
   return { background: v('--code'), foreground: v('--ink'), cursor: v('--acc'), cursorAccent: v('--code'), selectionBackground: '#7a86ff66', green: v('--ok-t'), red: v('--bad-t'), yellow: v('--warn-t'), blue: v('--acc-text'), brightBlack: v('--ink3') };
 }
 
-/** A real terminal in a container. Keys and output travel as bytes over a WebSocket. */
+/** A real terminal in a container. */
 export default function Shell({ tab, visible }) {
   const { cluster, object } = tab;
   const containers = containersOf(object).map(c => c.name);
   const [container, setContainer] = useState(containers[0]);
   const [attempt, setAttempt] = useState(0);
   const [ended, setEnded] = useState('');
+  const live = useSession().data?.connection?.live;
   const theme = prefs.use(p => p.theme);
   const box = useRef(null);
   const term = useRef(null);
@@ -34,33 +36,29 @@ export default function Shell({ tab, visible }) {
     term.current = t;
     fit.current = f;
     setEnded('');
-    const socket = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/api/ws/exec${query({ cluster, ns: object.metadata.namespace, pod: object.metadata.name, container })}`);
-    socket.binaryType = 'arraybuffer';
-    const say = data => socket.readyState === WebSocket.OPEN && socket.send(data);
     const size = () => {
       if (!box.current?.clientHeight) return;
       f.fit();
-      say(JSON.stringify({ columns: t.cols, rows: t.rows }));
+      shell.size(t.cols, t.rows);
     };
-    socket.onopen = size;
-    socket.onmessage = e => t.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data));
-    socket.onclose = e => {
-      const why = e.reason || (e.code === 1006 ? 'The connection was refused or lost' : 'The shell has ended');
-      t.write(`\r\n\x1b[90m${why}\x1b[0m\r\n`);
-      setEnded(why);
-    };
-    const encoder = new TextEncoder();
-    t.onData(d => say(encoder.encode(d)));
+    const shell = openShell(live, { cluster, ns: object.metadata.namespace, pod: object.metadata.name, container }, {
+      opened: size,
+      output: bytes => t.write(bytes),
+      ended: why => {
+        t.write(`\r\n\x1b[90m${why}\x1b[0m\r\n`);
+        setEnded(why);
+      },
+    });
+    t.onData(d => shell.type(d));
     const watch = new ResizeObserver(size);
     watch.observe(box.current);
     t.focus();
     return () => {
       watch.disconnect();
-      socket.onclose = null;
-      socket.close();
+      shell.close();
       t.dispose();
     };
-  }, [cluster, object.metadata.namespace, object.metadata.name, container, attempt]);
+  }, [cluster, object.metadata.namespace, object.metadata.name, container, attempt, live]);
   useEffect(() => {
     if (term.current) term.current.options.theme = colours();
   }, [theme]);

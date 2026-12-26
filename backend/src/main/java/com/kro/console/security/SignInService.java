@@ -8,6 +8,7 @@ import com.kro.console.access.Role;
 import com.kro.console.access.Scope;
 import com.kro.console.audit.AuditEvent;
 import com.kro.console.audit.AuditLog;
+import com.kro.console.settings.SettingsStore;
 import com.kro.console.support.ApiException;
 import com.kro.console.support.KroProperties;
 import jakarta.servlet.http.HttpServletRequest;
@@ -33,19 +34,18 @@ import org.springframework.stereotype.Service;
 /** Checks passwords and starts sessions. OAuth sign-ins arrive here after the provider has vouched for the person. */
 @Service
 public class SignInService {
-    private static final int MAX_FAILURES = 5;
-    private static final int MAX_FAILURES_PER_ADDRESS = 30; // one address guessing many accounts
-    private static final Duration LOCKOUT = Duration.ofMinutes(15);
     private final AccessStore store;
     private final AuditLog audit;
     private final PasswordEncoder encoder;
     private final KroProperties properties;
     private final CurrentActor current;
+    private final SettingsStore settings;
     private final HttpSessionSecurityContextRepository sessions = new HttpSessionSecurityContextRepository();
     private final JdbcClient db;
     private final String nobody;
 
-    public SignInService(AccessStore store, AuditLog audit, PasswordEncoder encoder, KroProperties properties, CurrentActor current, JdbcClient db) {
+    public SignInService(AccessStore store, AuditLog audit, PasswordEncoder encoder, KroProperties properties, CurrentActor current, JdbcClient db, SettingsStore settings) {
+        this.settings = settings;
         this.db = db;
         this.store = store;
         this.audit = audit;
@@ -55,12 +55,16 @@ public class SignInService {
         nobody = encoder.encode(UUID.randomUUID().toString());
     }
 
+    private Duration lockout() {
+        return Duration.ofMinutes(settings.sessions().lockoutMinutes());
+    }
+
     private boolean locked(String key, int max) {
-        return db.sql("select count(*) from signin_failure where id = ? and failures >= ? and last_at > ?").param(hash(key)).param(max).param(Timestamp.from(Instant.now().minus(LOCKOUT))).query(Integer.class).single() > 0;
+        return db.sql("select count(*) from signin_failure where id = ? and failures >= ? and last_at > ?").param(hash(key)).param(max).param(Timestamp.from(Instant.now().minus(lockout()))).query(Integer.class).single() > 0;
     }
 
     private void failed(String key) {
-        Timestamp stale = Timestamp.from(Instant.now().minus(LOCKOUT));
+        Timestamp stale = Timestamp.from(Instant.now().minus(lockout()));
         db.sql("delete from signin_failure where last_at < ?").param(stale).update();
         Timestamp now = Timestamp.from(Instant.now());
         db.sql("insert into signin_failure (id, failures, last_at) values (?, 0, ?) on conflict do nothing").param(hash(key)).param(now).update();
@@ -78,8 +82,8 @@ public class SignInService {
     public Person withPassword(HttpServletRequest request, HttpServletResponse response, String mail, String password) {
         String key = mail.trim().toLowerCase() + "|" + request.getRemoteAddr();
         String address = "|" + request.getRemoteAddr();
-        if (locked(key, MAX_FAILURES) || locked(address, MAX_FAILURES_PER_ADDRESS)) {
-            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "Too many attempts. Try again in 15 minutes.");
+        if (locked(key, settings.sessions().failures()) || locked(address, settings.sessions().addressFailures())) {
+            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "Too many attempts. Try again in " + lockout().toMinutes() + " minutes.");
         }
         Person person = store.withMail(mail.trim()).stream().filter(p -> current.enabled(p) && store.passwordHash(p.id()).isPresent()).findFirst().orElse(null);
         // An unknown address costs as much time as a wrong password, so neither can be told from the other.

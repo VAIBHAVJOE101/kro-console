@@ -31,8 +31,6 @@ import org.springframework.stereotype.Service;
 public class Analyzer {
     /** Holds the replicas a sleeping workload had. Anyone can read it with kubectl and wake the workload without the console. */
     static final String AWAKE = "kro.dev/awake-replicas";
-    static final int HOURS_TO_SUGGEST = 24;
-    static final int HOURS_TO_AUTOMATE = 72;
     private static final Duration FRESH = Duration.ofSeconds(20);
     private static final List<String> KEYS = List.of("deployments", "statefulsets", "daemonsets");
     private static final double FULL = .85; // how far a node can be filled in practice
@@ -229,7 +227,7 @@ public class Analyzer {
                 .anyMatch(s -> "OOMKilled".equals(text(s, "lastState", "terminated", "reason")) || "OOMKilled".equals(text(s, "state", "terminated", "reason")));
     }
 
-    private static Workload workload(String cluster, String key, Map<String, Object> w, List<Map<String, Object>> pods, Map<String, UsageStore.Peak> peaks, Scaler scaler, Rules r, Prices prices, double month) {
+    private Workload workload(String cluster, String key, Map<String, Object> w, List<Map<String, Object>> pods, Map<String, UsageStore.Peak> peaks, Scaler scaler, Rules r, Prices prices, double month) {
         String ns = namespace(w);
         String kind = text(w, "kind");
         Policy.Rules rules = r.rules;
@@ -251,7 +249,7 @@ public class Analyzer {
             Size now = Size.of(c);
             UsageStore.Peak peak = peaks.getOrDefault(UsageStore.key(ns, kind, name(w), container), new UsageStore.Peak(0, 0, 0, 0));
             boolean killed = killed(pods, container);
-            Size next = rules.off() || !rules.requests() || peak.hours() < HOURS_TO_SUGGEST && !killed ? now : next(now, peak, killed, scaler, rules);
+            Size next = rules.off() || !rules.requests() || peak.hours() < settings.limits().suggestHours() && !killed ? now : next(now, peak, killed, scaler, rules);
             parts.add(new Workload.Part(container, now, peak.cpu(), peak.memory(), killed, next));
             hours = Math.min(hours, peak.hours());
             busiest = Math.max(busiest, peak.cpuTop());
@@ -271,7 +269,7 @@ public class Analyzer {
         String advice = null;
         double saving = 0;
         if (!rules.off() && counted > 0 && !asleep) {
-            boolean quiet = key.equals("deployments") && hours >= HOURS_TO_AUTOMATE && busiest <= 5 && !gpu && !system(ns) && !scaler.events;
+            boolean quiet = key.equals("deployments") && hours >= settings.limits().automateHours() && busiest <= 5 && !gpu && !system(ns) && !scaler.events;
             if (quiet && (rules.idle() || !rules.automatic() || !change)) {
                 advice = Run.IDLE;
                 saving = cost * counted * month;
@@ -306,10 +304,10 @@ public class Analyzer {
     }
 
     /** The measured peak plus headroom. Small differences are not worth a restart. */
-    static Size next(Size now, UsageStore.Peak peak, boolean killed, boolean keepCpu, boolean keepMemory, Policy.Rules rules) {
+    Size next(Size now, UsageStore.Peak peak, boolean killed, boolean keepCpu, boolean keepMemory, Policy.Rules rules) {
         double cpu = now.cpu();
         double memory = now.memory();
-        if (peak.hours() >= HOURS_TO_SUGGEST) {
+        if (peak.hours() >= settings.limits().suggestHours()) {
             if (!keepCpu || cpu == 0) {
                 cpu = worth(cpu, Math.max(10, Math.ceil(peak.cpu() * (1 + rules.cpuHeadroom() / 100d) / 5) * 5), 10);
             }
@@ -326,7 +324,7 @@ public class Analyzer {
         return new Size(cpu, memory, cpuLimit, memoryLimit);
     }
 
-    private static Size next(Size now, UsageStore.Peak peak, boolean killed, Scaler scaler, Policy.Rules rules) {
+    private Size next(Size now, UsageStore.Peak peak, boolean killed, Scaler scaler, Policy.Rules rules) {
         return scaler.vertical ? now : next(now, peak, killed, scaler.cpu, scaler.memory, rules);
     }
 

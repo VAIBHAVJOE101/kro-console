@@ -8,6 +8,7 @@ import { useActions } from '../lib/actions.jsx';
 import { age, count, ENVIRONMENTS, METRICS, plural, plurals } from '../lib/format.js';
 import { condition, eventTime, objectPath, poolOf, tally, TONES, uidOf } from '../lib/kinds.js';
 import { prefs, view } from '../lib/store.js';
+import { NoGateway } from './Traffic.jsx';
 import { openAlert } from './alerts.jsx';
 import { day } from './connection.jsx';
 import { NamespaceBars, namespaceUse, RequestsToday, total } from './clusters.jsx';
@@ -48,6 +49,7 @@ export function Cluster({ id }) {
   const errors = c.now.err;
   const series = m => metrics.data?.[m]?.[id];
   const chart = { loading: metrics.isPending };
+  const noGateway = errors == null && metrics.data && !series('err')?.length;
   return (
     <div className="page">
       <div className="head">
@@ -71,7 +73,7 @@ export function Cluster({ id }) {
           <Card icon="pie" title="Capacity" sub="in use now">{c.now.cpu == null ? <Empty title="No metrics">Install metrics-server or connect Prometheus.</Empty> : <div className="gauges"><Gauge value={c.now.cpu} label="CPU" /><Gauge value={c.now.mem ?? 0} label="Memory" /></div>}<p className="dim3" style={{ marginTop: '.5rem' }}>Share of what the nodes can allocate.</p></Card>
         </div>
         <div className="grid g2">
-          <Card icon="pulse" title="Error rate" sub="at the gateway"><LineChart {...chart} title="Error rate" height={330} format={METRICS.err.format} threshold={METRICS.err.threshold} series={[{ name: 'Error rate', color: 'var(--s1)', data: series('err') }]} /></Card>
+          <Card icon="pulse" title={noGateway ? 'Requests' : 'Error rate'} sub="at the gateway">{noGateway ? <NoGateway cluster={id} /> : <LineChart {...chart} title="Error rate" height={330} format={METRICS.err.format} threshold={METRICS.err.threshold} series={[{ name: 'Error rate', color: 'var(--s1)', data: series('err') }]} />}</Card>
           <Card icon="work" title="Workloads">
             <div className="wh big2">
               {WORKLOADS.map(key => detail.data.kind(key)).filter(Boolean).map(k => {

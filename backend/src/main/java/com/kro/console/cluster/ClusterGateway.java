@@ -75,6 +75,17 @@ public interface ClusterGateway {
     /** Summed usage of some pods, or the usage of one node, over time. */
     List<double[]> objectSeries(boolean node, String namespace, List<String> names, String metric, Duration range, int points);
 
+    /**
+     * What is known about the traffic of one workload. source names who measured the requests, or is empty when nobody did.
+     * series has whichever of rps, err, p95, netIn, netOut, messages and lag exist.
+     */
+    record Traffic(boolean prometheus, String source, Map<String, List<double[]>> series) {}
+
+    /** group is the Kafka consumer group, or empty. */
+    default Traffic traffic(String namespace, String workload, List<String> pods, String group, Duration range, int points) {
+        return new Traffic(false, null, Map.of());
+    }
+
     List<Alert> alerts();
 
     /** Daily availability percentages, oldest first. Empty when unknown. */
@@ -84,7 +95,8 @@ public interface ClusterGateway {
 
     record Usage(double cpu, double mem) {}
 
-    record LogRequest(String namespace, String pod, String container, int tail, boolean previous, boolean follow) {}
+    /** since may be empty. Clusters take it by the second, so earlier lines of the same second come along. */
+    record LogRequest(String namespace, String pod, String container, int tail, boolean previous, boolean follow, Instant since) {}
 
     interface Shell extends Closeable {
         void write(byte[] input);
@@ -93,6 +105,13 @@ public interface ClusterGateway {
 
         @Override
         void close();
+    }
+
+    /** What a metric query gives right now, or why it gives nothing. */
+    record Answer(Double value, String problem) {}
+
+    default Answer ask(String query) {
+        return new Answer(null, "This cluster has no Prometheus address.");
     }
 
     default Optional<ResourceKind> kind(String key) {

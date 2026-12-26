@@ -34,7 +34,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -67,7 +66,7 @@ class SettingsController {
         this.clients = clients;
     }
 
-    record GitHubView(boolean enabled, String clientId, boolean hasSecret, List<String> organizations, String role, String subscription, boolean fromEnvironment) {}
+    record GitHubView(boolean enabled, String clientId, boolean hasSecret, List<String> organizations, String role, String subscription, String url, boolean fromEnvironment) {}
 
     record EmailView(boolean enabled, String host, int port, String security, String user, boolean hasPassword, String from, List<String> to) {}
 
@@ -86,7 +85,7 @@ class SettingsController {
         SettingsStore.Teams t = settings.teams();
         List<Person> people = access.people();
         List<String> groups = Stream.concat(people.stream().flatMap(p -> p.groups().stream()), access.grants().stream().filter(x -> x.who().startsWith("group:")).map(x -> x.who().substring(6))).distinct().sorted().toList();
-        return new View(new GitHubView(g.enabled(), g.clientId(), g.secret() != null || settings.gitHubFromEnvironment(), g.organizations(), g.role(), g.subscription(), settings.gitHubFromEnvironment()), clients.has(OAuthClients.ENTRA),
+        return new View(new GitHubView(g.enabled(), g.clientId(), g.secret() != null || settings.gitHubFromEnvironment(), g.organizations(), g.role(), g.subscription(), settings.gitHubUrl(), settings.gitHubFromEnvironment()), clients.has(OAuthClients.ENTRA),
                 new EmailView(e.enabled(), e.host(), e.port(), e.security(), e.user(), e.password() != null, e.from(), e.to()), new TeamsView(t.enabled(), t.webhook() != null, t.host()), settings.notices(), settings.requests(),
                 access.roles().stream().filter(SettingsController::harmless).map(r -> new Name(r.id(), r.name())).toList(), clusters.subscriptions().stream().map(s -> new Name(s.id(), s.name())).toList(),
                 people.stream().filter(p -> !p.service()).map(p -> new Name(p.id(), p.name())).toList(), groups, notifier.recent(), settings.canStoreSecrets());
@@ -110,14 +109,14 @@ class SettingsController {
     }
 
     record GitHubBody(boolean enabled, @Size(max = 200) String clientId, @Size(max = 500) String clientSecret, @NotNull @Size(max = 20) List<@Pattern(regexp = ORGANIZATION, message = "is not a GitHub organization name") String> organizations,
-                      String role, String subscription) {
+                      String role, String subscription, @Size(max = 300) String url) {
         @Override
         public String toString() { // request bodies end up in debug logs
             return "GitHubBody";
         }
     }
 
-    @PutMapping("/github")
+    @PostMapping("/github")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     synchronized void gitHub(Actor a, @Valid @RequestBody GitHubBody body) {
         allowed(a, "change GitHub sign-in", true);
@@ -125,6 +124,17 @@ class SettingsController {
         String id = text(body.clientId);
         String secret = body.clientSecret == null || body.clientSecret.isBlank() ? settings.gitHubFromEnvironment() ? settings.seal(SettingsStore.GITHUB, settings.gitHubSecret()) : old.secret()
                 : settings.seal(SettingsStore.GITHUB, body.clientSecret.trim());
+        boolean fresh = body.clientSecret != null && !body.clientSecret.isBlank();
+        String url = text(body.url).replaceAll("/+$", "");
+        if (!url.isEmpty() && !url.equals(settings.gitHubUrl())) {
+            if (!address(url) || !url.startsWith("https://")) {
+                throw ApiException.badRequest("Enter the address of GitHub as https://github.example.com.");
+            }
+            ApiServer.reachable(URI.create(url).getHost());
+            if (!fresh && secret != null) {
+                throw ApiException.badRequest("Enter the client secret again for the new address."); // so it cannot be sent to a server of someone's choice
+            }
+        }
         if (body.enabled && (id.isEmpty() || secret == null)) {
             throw ApiException.badRequest("Enter the client ID and the client secret of your GitHub OAuth app.");
         }
@@ -140,15 +150,16 @@ class SettingsController {
             throw ApiException.badRequest("There is no such subscription.");
         }
         List<String> organizations = body.organizations.stream().distinct().toList();
-        SettingsStore.GitHub now = new SettingsStore.GitHub(body.enabled, id, secret, organizations, role, subscription);
+        SettingsStore.GitHub now = new SettingsStore.GitHub(body.enabled, id, secret, organizations, role, subscription, url.equals(settings.gitHubUrl()) ? old.url() : url);
         settings.save(SettingsStore.GITHUB, now, a.person().name());
         gitHubAccess.apply();
-        changed(a, "GitHub sign-in", describe(old), describe(now), body.clientSecret != null && !body.clientSecret.isBlank());
+        changed(a, "GitHub sign-in", describe(old), describe(now), fresh);
     }
 
     private static Map<String, Object> describe(SettingsStore.GitHub g) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("enabled", g.enabled());
+        out.put("address", g.url());
         out.put("client id", g.clientId());
         out.put("organizations", String.join(", ", g.organizations()));
         out.put("default role", g.role());
@@ -164,7 +175,7 @@ class SettingsController {
         }
     }
 
-    @PutMapping("/email")
+    @PostMapping("/email")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     synchronized void email(Actor a, @Valid @RequestBody EmailBody body) {
         allowed(a, "change email settings", false);
@@ -211,7 +222,7 @@ class SettingsController {
         }
     }
 
-    @PutMapping("/teams")
+    @PostMapping("/teams")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     synchronized void teams(Actor a, @Valid @RequestBody TeamsBody body) {
         allowed(a, "change Teams settings", false);
@@ -226,7 +237,7 @@ class SettingsController {
         changed(a, "Teams", Map.of("enabled", old.enabled(), "host", old.host()), Map.of("enabled", now.enabled(), "host", now.host()), fresh);
     }
 
-    @PutMapping("/notices")
+    @PostMapping("/notices")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void notices(Actor a, @RequestBody SettingsStore.Notices body) {
         allowed(a, "change notifications", false);
@@ -258,7 +269,7 @@ class SettingsController {
         return out;
     }
 
-    @PutMapping("/requests")
+    @PostMapping("/requests")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void requests(Actor a, @RequestBody SettingsStore.Requests body) {
         allowed(a, "change who may request access", true);

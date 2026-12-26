@@ -179,7 +179,7 @@ function Roles({ roles, grants, session }) {
   const save = async change => {
     const { name, description, permissions, platform } = { ...r, ...change };
     try {
-      await api.put(`/access/roles/${r.id}`, { name, description, permissions, platform });
+      await api.post(`/access/roles/${r.id}`, { name, description, permissions, platform });
       refresh();
     } catch (e) {
       toast('bad', e.message);

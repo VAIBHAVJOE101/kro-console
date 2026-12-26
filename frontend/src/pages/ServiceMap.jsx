@@ -4,13 +4,17 @@ import { rows, useCluster, useFleet, useList } from '../api/hooks.js';
 import { Stack, Trend } from '../components/charts.jsx';
 import { Icon } from '../components/Icon.jsx';
 import { Empty, Failed, Kpi, PageSkeleton, Select, Tile } from '../components/ui.jsx';
-import { count, sum } from '../lib/format.js';
+import { count, plural, sum } from '../lib/format.js';
 import { objectPath, readyOf } from '../lib/kinds.js';
-import { GATEWAYS, hostOf, lanes, ROUTES } from '../lib/serviceMap.js';
+import { GATEWAYS, lanes, ROUTES } from '../lib/serviceMap.js';
+import { KEDA } from '../lib/traffic.js';
 
 const STEP = 4.3; // rem between nodes
 const GAP = 1.5;
 const TALL = 3.4;
+const MOST = 10; // namespaces at once
+const WAYS = { route: ['net', 'pnk', 'Route'], balancer: ['link', 'sky', 'Own load balancer'], queue: ['list', 'amb', 'Queue'], internal: ['net', 'gry', 'Service in the cluster'] };
+const OUTSIDE = ['route', 'balancer'];
 const COLUMNS = { gateway: [0, 13], route: [17.5, 17], front: [39.5, 17], behind: [61, 17], data: [82.5, 17] }; // left and width in percent
 
 export function ServiceMap({ cluster }) {
@@ -21,17 +25,20 @@ export function ServiceMap({ cluster }) {
   const now = useFleet().data.clusters.find(c => c.id === cluster);
   const serves = key => detail.data?.kinds.some(k => k.key === key);
   const list = key => useList(cluster, key, !!serves(key)); // eslint-disable-line react-hooks/rules-of-hooks -- always the same calls in the same order
-  const [routes, ingresses, services, deployments, statefulsets, gateways] = [ROUTES, 'ingresses', 'services', 'deployments', 'statefulsets', GATEWAYS].map(list);
+  const [routes, ingresses, services, deployments, statefulsets, gateways, scalers] = [ROUTES, 'ingresses', 'services', 'deployments', 'statefulsets', GATEWAYS, KEDA].map(list);
   if (detail.error && !detail.data) return <Failed error={detail.error} retry={detail.refetch} />;
   if (!detail.data || deployments.isLoading || services.isLoading || routes.isLoading || ingresses.isLoading) return <PageSkeleton />;
 
   const kindOf = o => detail.data.kind(o.kind === 'StatefulSet' ? 'statefulsets' : 'deployments');
   const tone = o => kindOf(o).status(o)[0];
   const broken = o => ['bad', 'warn'].includes(tone(o));
-  const all = lanes({ routes: [...rows(routes), ...rows(ingresses)], services: rows(services), deployments: rows(deployments), statefulsets: rows(statefulsets) });
+  const all = lanes({ routes: [...rows(routes), ...rows(ingresses)], services: rows(services), deployments: rows(deployments), statefulsets: rows(statefulsets), scalers: rows(scalers) });
   const everything = l => [...l.fronts, ...l.behind, ...l.data];
   const chosen = all.some(l => l.ns === namespace) ? namespace : '';
-  const shown = all.filter(l => (!chosen || l.ns === chosen) && (!problems || everything(l).some(broken)));
+  const found = all.filter(l => (!chosen || l.ns === chosen) && (!problems || everything(l).some(broken)));
+  // What people outside can reach comes first when there are too many.
+  const outside = l => l.links.some(w => OUTSIDE.includes(w.type));
+  const shown = found.length <= MOST ? found : [...found.filter(outside), ...found.filter(l => !outside(l))].slice(0, MOST);
   const workloads = all.flatMap(everything);
   const failing = workloads.filter(broken).length;
 
@@ -67,14 +74,16 @@ export function ServiceMap({ cluster }) {
   const height = Math.max(y - GAP, 5);
   const gatewayAt = height / 2 - TALL / 2;
   const gateway = rows(gateways)[0];
-  if (shown.length) node('gateway', gatewayAt, 'net', 'sky', gateway?.metadata.name || 'Ingress', gateway ? 'Gateway' : 'Controller', gateway ? objectPath(cluster, GATEWAYS, gateway) : `/c/${cluster}/r/ingresses`);
+  const routed = shown.some(l => l.links.some(w => w.type === 'route'));
+  if (routed) node('gateway', gatewayAt, 'net', 'sky', gateway?.metadata.name || 'Ingress', gateway ? 'Gateway' : 'Controller', gateway ? objectPath(cluster, GATEWAYS, gateway) : `/c/${cluster}/r/ingresses`);
   plan.forEach(l => {
     const frontAt = o => l.at(l.fronts.indexOf(o), l.fronts.length);
-    l.links.forEach(({ route, fronts }, i) => {
+    l.links.forEach(({ type, object, name, detail: system, fronts }, i) => {
       const at = l.at(i, l.links.length);
       const down = fronts.length > 0 && fronts.every(f => tone(f) === 'bad');
-      node('route', at, 'net', 'pnk', hostOf(route), route.kind === 'Ingress' ? 'Ingress' : 'Route', objectPath(cluster, route.kind === 'Ingress' ? 'ingresses' : ROUTES, route));
-      edge('gateway', gatewayAt, 'route', at, down);
+      const [icon, tint, label] = WAYS[type];
+      node('route', at, icon, tint, name, system || (object.kind === 'Ingress' ? 'Ingress' : label), objectPath(cluster, type === 'queue' ? 'deployments' : type !== 'route' ? 'services' : object.kind === 'Ingress' ? 'ingresses' : ROUTES, object));
+      if (type === 'route') edge('gateway', gatewayAt, 'route', at, down);
       fronts.forEach(f => edge('route', at, 'front', frontAt(f), tone(f) === 'bad'));
     });
     l.fronts.forEach(f => workload('front', f, frontAt(f), 'work', 'ind'));
@@ -90,11 +99,11 @@ export function ServiceMap({ cluster }) {
       else edge('front', frontAt(l.fronts[0]), 'data', at, tone(o) === 'bad');
     });
   });
-  const hosts = sum(all.map(l => l.links.length));
+  const ways = Object.fromEntries(Object.keys(WAYS).map(type => [type, sum(all.map(l => l.links.filter(w => w.type === type).length))]));
   return (
     <div className="page">
       <div className="head">
-        <div><div className="crumb"><a href={`#/c/${cluster}`}>{cluster}</a><span>/</span><span>Service map</span></div><h1>Service map</h1><p>Routes lead to the services that answer them. The other workloads of the same namespace are shown behind those.</p></div>
+        <div><div className="crumb"><a href={`#/c/${cluster}`}>{cluster}</a><span>/</span><span>Service map</span></div><h1>Service map</h1><p>How work reaches each namespace, and which workloads take it. The others in the same namespace are shown behind those.</p></div>
         <span className="sp" />
         {failing > 0 && <button type="button" className={`btn ${problems ? 'on' : ''}`} aria-pressed={problems} onClick={() => setProblems(!problems)}><Icon name="warn" />Only problems</button>}
         <Select value={chosen} onChange={setNamespace} label="Namespace" options={[['', 'All namespaces'], ...all.map(l => l.ns)]} />
@@ -102,13 +111,15 @@ export function ServiceMap({ cluster }) {
       <div className="stack">
         <div className="kpis">
           {now.now.rps != null && <Kpi label="Requests" icon="net" tint="sky" value={<>{count(now.now.rps)} <small>/s</small></>} detail="Through the gateway"><Trend data={now.trend.rps} color="var(--sky)" /></Kpi>}
-          <Kpi label="Public routes" icon="net" tint="pnk" value={hosts} detail="With a service behind them" />
+          <Kpi label="Ways in from outside" icon="net" tint="pnk" value={ways.route + ways.balancer} detail={[ways.route && plural(ways.route, 'route'), ways.balancer && plural(ways.balancer, 'load balancer')].filter(Boolean).join(', ') || 'Only used inside the cluster'} />
+          {ways.queue > 0 && <Kpi label="Queue consumers" icon="list" tint="amb" value={ways.queue} detail="Read messages instead of requests" />}
           <Kpi label="Workloads" icon="work" value={workloads.length} detail={failing ? <span className="up">{failing} with problems</span> : 'All healthy'}><Stack parts={[[workloads.length - failing, 'var(--ok)', 'healthy'], [failing, 'var(--bad)', 'with problems']]} /></Kpi>
           <Kpi label="Data stores" icon="disk" tint="grn" value={sum(all.map(l => l.data.length))} detail="Stateful sets" />
         </div>
         <section className="card mapc">
-          <div className="mh5"><span>Gateway</span><span>Route</span><span>Answers it</span><span>Same namespace</span><span>Data</span></div>
-          {shown.length ? <div className="map" style={{ height: `${height}rem` }}>{zones}<svg viewBox={`0 0 1000 ${height * 10}`} preserveAspectRatio="none" aria-hidden="true">{edges}</svg>{nodes}</div> : <Empty title="Nothing to show">{all.length ? 'Clear the filters to see every service.' : 'You cannot see any route on this cluster, or it has none.'}</Empty>}
+          <div className="mh5"><span>{routed && 'Gateway'}</span><span>Comes in through</span><span>Taken by</span><span>Same namespace</span><span>Data</span></div>
+          {shown.length ? <div className="map" style={{ height: `${height}rem` }}>{zones}<svg viewBox={`0 0 1000 ${height * 10}`} preserveAspectRatio="none" aria-hidden="true">{edges}</svg>{nodes}</div> : <Empty title="Nothing to show">{all.length ? 'Clear the filters to see every service.' : 'You cannot see any workload with a service or a queue on this cluster.'}</Empty>}
+          {found.length > shown.length && <p className="dim3" style={{ marginTop: '1rem' }}>Showing {shown.length} of {found.length} namespaces. Choose a namespace above to see another one.</p>}
           <div className="lg mapk"><span><i style={{ background: 'var(--acc)' }} />Working</span><span><i style={{ background: 'var(--bad)' }} />Failing</span></div>
         </section>
       </div>

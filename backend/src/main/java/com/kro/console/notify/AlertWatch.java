@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /** Announces new alerts, also while nobody has the console open. Alerts found in the same round go out as one message. */
@@ -33,7 +32,6 @@ public class AlertWatch {
         this.db = db;
     }
 
-    @Scheduled(fixedDelay = 30_000, initialDelay = 20_000)
     public void look() {
         for (String severity : List.of(Notifier.CRITICAL, Notifier.WARNING)) {
             if (notifier.wanted(severity)) {

@@ -117,6 +117,20 @@ final class SampleGateway implements ClusterGateway {
                 child(pod, SIM).put("mem", (int) need.get(owner)[1]);
             }
         }
+        // Not everything is behind the gateway: one worker reads from Kafka and one service has a load balancer of its own.
+        row("deployments", "checkout", "order-worker").ifPresent(w -> K8s.list(w, "spec", "template", "spec", "containers").getFirst()
+                .put("env", new ArrayList<>(List.of(new LinkedHashMap<>(Map.of("name", "KAFKA_BOOTSTRAP_SERVERS", "value", "kafka.streaming:9092")), new LinkedHashMap<>(Map.of("name", "KAFKA_GROUP_ID", "value", "order-worker"))))));
+        for (Map<String, Object> o : db.getOrDefault("scaledobjects.keda.sh", List.of())) {
+            if (name(o).equals("order-worker")) {
+                child(o, "spec").put("triggers", new ArrayList<>(List.of(new LinkedHashMap<>(Map.of("type", "kafka", "metadata",
+                        new LinkedHashMap<>(Map.of("bootstrapServers", "kafka.streaming:9092", "consumerGroup", "order-worker", "topic", "orders", "lagThreshold", "50")))))));
+            }
+        }
+        row("services", "catalog", "image-resizer").ifPresent(s -> {
+            child(s, "spec").put("type", "LoadBalancer");
+            child(child(s, "metadata"), "annotations").put("external-dns.alpha.kubernetes.io/hostname", "images.example.com");
+            child(s, "status").put("loadBalancer", new LinkedHashMap<>(Map.of("ingress", new ArrayList<>(List.of(new LinkedHashMap<>(Map.of("ip", "203.0.113.24")))))));
+        });
         if (row("namespaces", "", "catalog").isPresent()) {
             rows("persistentvolumeclaims").add(claim("search-reindex-backup", "catalog", "512Gi"));
             rows("persistentvolumeclaims").add(claim("data-search-7", "catalog", "256Gi"));
@@ -639,6 +653,15 @@ final class SampleGateway implements ClusterGateway {
         synchronized (this) {
             pod = copy(require(builtIn("pods"), request.namespace(), request.pod()));
         }
+        if (request.since() != null) {
+            long now = System.currentTimeMillis();
+            long step = 1300;
+            for (long t = Math.max(now - 60_000, request.since().toEpochMilli()) / step * step + step; t <= now && K8s.podTone(pod) == K8s.Tone.ok; t += step) {
+                line.accept(SampleLogs.line(pod, t));
+            }
+            done.run();
+            return () -> { };
+        }
         SampleLogs.history(pod, request.tail(), request.previous()).forEach(line);
         if (!request.follow() || request.previous() || K8s.podTone(pod) != K8s.Tone.ok) {
             done.run();
@@ -700,6 +723,9 @@ final class SampleGateway implements ClusterGateway {
 
     @Override
     public List<double[]> series(String metric, Duration range, int points) {
+        if (id.equals("aks-data-dev") && List.of("rps", "err", "p95").contains(metric)) {
+            return List.of(); // nobody measures requests there
+        }
         return sample(range, points, t -> metrics.value(metric, t));
     }
 
@@ -707,6 +733,30 @@ final class SampleGateway implements ClusterGateway {
     public synchronized List<double[]> objectSeries(boolean node, String ns, List<String> names, String metric, Duration range, int points) {
         List<Map<String, Object>> about = rows(node ? "nodes" : "pods").stream().filter(o -> names.contains(name(o)) && (node || namespace(o).equals(ns))).toList();
         return sample(range, points, t -> about.stream().mapToDouble(o -> node ? nodeValue(o, metric, t) : podValue(o, metric, t)).sum());
+    }
+
+    /** The payments team runs Istio and checkout measures itself. For the others only the network is known, as in most real clusters. */
+    @Override
+    public synchronized Traffic traffic(String ns, String workload, List<String> pods, String group, Duration range, int points) {
+        String key = id + ns + workload;
+        double size = 20 + SampleMetrics.hash(key) % 400;
+        java.util.function.BiFunction<String, Double, List<double[]>> wave = (metric, base) -> sample(range, points, t -> Math.max(0, base * (1 + SampleMetrics.wave(key + metric, t, .35))));
+        Map<String, List<double[]>> series = new LinkedHashMap<>();
+        series.put("netIn", wave.apply("in", size * 3));
+        series.put("netOut", wave.apply("out", size * 5));
+        if (workload.equals("order-worker")) {
+            series.put("messages", wave.apply("messages", size));
+            series.put("lag", wave.apply("lag", size * 1.5));
+            return new Traffic(true, null, series);
+        }
+        String source = ns.equals("payments") ? "Istio" : List.of("checkout-api", "cart").contains(workload) ? "Spring Boot" : null;
+        if (source != null) {
+            boolean broken = workload.equals("checkout-api") && metrics.incidentOpen();
+            series.put("rps", wave.apply("rps", broken ? size / 10 : size));
+            series.put("err", wave.apply("err", broken ? 60 : .3));
+            series.put("p95", wave.apply("p95", 40 + size / 3));
+        }
+        return new Traffic(true, source, series);
     }
 
     private static List<double[]> sample(Duration range, int points, java.util.function.LongToDoubleFunction f) {

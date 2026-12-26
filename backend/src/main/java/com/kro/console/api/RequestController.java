@@ -30,7 +30,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -197,7 +196,7 @@ class RequestController {
         access.person(r.person()).ifPresent(p -> notifier.tell(p, new Message(title, "", facts, "/access/requests")));
     }
 
-    @DeleteMapping("/{id}")
+    @PostMapping("/{id}/delete")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void withdraw(Actor a, @PathVariable String id) {
         AccessRequest r = requests.find(id).filter(x -> x.person().equals(a.person().id()) && !a.viewingAs()).orElseThrow(() -> ApiException.notFound("There is no such request."));

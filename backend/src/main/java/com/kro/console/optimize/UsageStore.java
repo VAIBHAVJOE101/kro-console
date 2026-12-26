@@ -85,8 +85,8 @@ public class UsageStore {
         }
     }
 
-    void forgetOld() {
+    void forgetOld(int costDays) {
         db.sql("delete from workload_usage where hour_at < ?").param(Timestamp.from(Instant.now().minus(WINDOW).minus(Duration.ofDays(1)))).update();
-        db.sql("delete from cost_day where day_on < ?").param(Date.valueOf(LocalDate.now().minusDays(400))).update();
+        db.sql("delete from cost_day where day_on < ?").param(Date.valueOf(LocalDate.now().minusDays(costDays))).update();
     }
 }

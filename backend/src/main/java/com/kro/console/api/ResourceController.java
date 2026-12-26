@@ -5,11 +5,9 @@ import com.kro.console.cluster.ResourceService;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -48,13 +46,13 @@ class ResourceController {
         return resources.get(a, cluster, key, namespace(ns), name);
     }
 
-    @PutMapping("/{ns}/{name}")
+    @PostMapping("/{ns}/{name}")
     Map<String, Object> replace(Actor a, @PathVariable String cluster, @PathVariable String key, @PathVariable String ns, @PathVariable String name, @RequestBody Map<String, Object> body,
                                 @RequestParam(defaultValue = "false") boolean dryRun) {
         return resources.replace(a, cluster, key, namespace(ns), name, body, dryRun);
     }
 
-    @DeleteMapping("/{ns}/{name}")
+    @PostMapping("/{ns}/{name}/delete")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(Actor a, @PathVariable String cluster, @PathVariable String key, @PathVariable String ns, @PathVariable String name) {
         resources.delete(a, cluster, key, namespace(ns), name);

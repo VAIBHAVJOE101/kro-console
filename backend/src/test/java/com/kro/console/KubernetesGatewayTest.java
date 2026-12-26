@@ -35,7 +35,7 @@ class KubernetesGatewayTest {
 
     private ClusterGateway gateway(String prometheus) {
         var client = new KubernetesClientBuilder().withConfig(new ConfigBuilder().withAutoConfigure(false).withMasterUrl(server.url()).withRequestRetryBackoffLimit(0).build()).build();
-        return new KubernetesGateway("c1", client, prometheus, Map.of("cpu", "up"));
+        return new KubernetesGateway("c1", client, prometheus, () -> Map.of("cpu", "up", "podCpu", "pod_cpu{pod=~\"$pods\",namespace=\"$namespace\"}"));
     }
 
     @AfterEach
@@ -101,7 +101,7 @@ class KubernetesGatewayTest {
         server.on("GET /api/v1/namespaces/shop/pods/web-1/log", "2026-01-01T00:00:00Z one\n2026-01-01T00:00:01Z two\n");
         List<String> lines = new ArrayList<>();
         boolean[] done = {false};
-        gateway.logs(new ClusterGateway.LogRequest("shop", "web-1", "app", 50, false, false), lines::add, () -> done[0] = true);
+        gateway.logs(new ClusterGateway.LogRequest("shop", "web-1", "app", 50, false, false, null), lines::add, () -> done[0] = true);
         assertThat(lines).containsExactly("2026-01-01T00:00:00Z one", "2026-01-01T00:00:01Z two");
         assertThat(done[0]).isTrue();
         assertThat(server.calls).anyMatch(c -> c.path().endsWith("/log") && c.query().contains("tailLines=50") && c.query().contains("container=app"));
@@ -115,6 +115,34 @@ class KubernetesGatewayTest {
         assertThat(gateway(null).series("cpu", Duration.ofHours(1), 10)).singleElement().satisfies(p -> assertThat(p[1]).isEqualTo(25));
         server.on("GET /api/v1/query_range", "{\"status\":\"success\",\"data\":{\"result\":[{\"values\":[[1700000000,\"12.5\"],[1700000060,\"13\"]]}]}}");
         assertThat(gateway.series("cpu", Duration.ofHours(1), 10)).hasSize(2).first().satisfies(p -> assertThat(p).containsExactly(1700000000000.0, 12.5));
+    }
+
+    @Test
+    void asksPrometheusAboutOneWorkload() {
+        server.on("GET /api/v1/query_range", "{\"status\":\"success\",\"data\":{\"result\":[{\"values\":[[1700000000,\"3\"]]}]}}");
+        ClusterGateway.Traffic t = gateway.traffic("shop", "web", List.of("web-1.a"), "orders", Duration.ofHours(1), 10);
+        assertThat(t.source()).isEqualTo("Istio"); // the first one that has data
+        assertThat(t.series()).containsKeys("rps", "err", "p95");
+        assertThat(server.calls).anyMatch(c -> decoded(c).contains("destination_workload_namespace=\"shop\",destination_workload=\"web\"")).anyMatch(c -> decoded(c).contains("pod=~\"web-1\\\\.a\""));
+        assertThat(server.calls).noneMatch(c -> decoded(c).contains("$"));
+        server.on("GET /api/v1/query", "{\"status\":\"success\",\"data\":{\"resultType\":\"vector\",\"result\":[]}}");
+        assertThat(gateway.ask("up").problem()).startsWith("No data");
+        server.on("GET /api/v1/query", "{\"status\":\"success\",\"data\":{\"resultType\":\"vector\",\"result\":[{\"value\":[1700000000,\"7\"]}]}}");
+        assertThat(gateway.ask("up").value()).isEqualTo(7);
+        assertThat(gateway(null).traffic("shop", "web", List.of("web-1"), "", Duration.ofHours(1), 10).prometheus()).isFalse();
+    }
+
+    private static String decoded(FakeCluster.Call c) {
+        return c.query() == null ? "" : java.net.URLDecoder.decode(c.query(), java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void readsLogsFromAMomentOn() {
+        server.on("GET /api/v1/namespaces/shop/pods/web-1/log", "2026-01-01T10:00:00.5Z one\n");
+        List<String> lines = new java.util.ArrayList<>();
+        gateway.logs(new ClusterGateway.LogRequest("shop", "web-1", "app", 50, false, false, java.time.Instant.parse("2026-01-01T10:00:00.4Z")), lines::add, () -> { });
+        assertThat(lines).hasSize(1);
+        assertThat(server.calls).anyMatch(c -> decoded(c).contains("sinceTime=2026-01-01T10:00:00Z"));
     }
 
     @Test

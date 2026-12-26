@@ -22,7 +22,6 @@ import jakarta.validation.constraints.Size;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.web.csrf.CsrfToken;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -86,7 +85,7 @@ class SessionController {
 
     record Group(String id, String name, List<String> verbs) {}
 
-    record Session(Person person, Person real, boolean viewingAs, boolean mayViewAs, List<Grant> grants, List<Role> roles, List<Group> groups, List<Person> people, boolean sampleData, boolean mayRequest, String currency) {}
+    record Session(Person person, Person real, boolean viewingAs, boolean mayViewAs, List<Grant> grants, List<Role> roles, List<Group> groups, List<Person> people, boolean sampleData, boolean mayRequest, String currency, SettingsStore.Connection connection) {}
 
     /** Includes the person's grants and roles, so the page can explain disabled buttons. The server checks again on every call. */
     @GetMapping("/session")
@@ -96,7 +95,7 @@ class SessionController {
         List<Role> roles = store.roles().stream().filter(r -> grants.stream().anyMatch(g -> g.role().equals(r.id()))).toList();
         List<Group> groups = Role.GROUPS.entrySet().stream().map(e -> new Group(e.getKey(), Role.GROUP_NAMES.get(e.getKey()), e.getValue())).toList();
         List<Person> people = mayViewAs ? store.people().stream().filter(p -> !p.service() && !p.id().equals(a.real().id())).toList() : List.of();
-        return new Session(a.person(), a.real(), a.viewingAs(), mayViewAs, grants, roles, groups, people, properties.sample().enabled(), !a.viewingAs() && settings.mayRequest(a.person()), settings.prices().currency());
+        return new Session(a.person(), a.real(), a.viewingAs(), mayViewAs, grants, roles, groups, people, properties.sample().enabled(), !a.viewingAs() && settings.mayRequest(a.person()), settings.prices().currency(), settings.connection());
     }
 
     record ViewAs(@NotBlank String person) {}
@@ -114,7 +113,7 @@ class SessionController {
         audit.append(AuditEvent.by(self).access("Started viewing as " + who.name()).build());
     }
 
-    @DeleteMapping("/session/view-as")
+    @PostMapping("/session/view-as/delete")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void stopViewAs(Actor a, HttpServletRequest request) {
         current.viewAs(request, null);

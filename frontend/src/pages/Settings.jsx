@@ -2,14 +2,18 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api } from '../api/client.js';
-import { useRefresh } from '../api/hooks.js';
 import { Icon } from '../components/Icon.jsx';
 import { toast } from '../components/overlay.jsx';
-import { Button, Card, copyText, Facts, Failed, Note, PageSkeleton, Select, Status, Table, Tabs } from '../components/ui.jsx';
+import { Button, Card, copyText, Failed, Note, PageSkeleton, Select, Status, Table, Tabs } from '../components/ui.jsx';
 import { age } from '../lib/format.js';
+import { Foot, list, Secret, Toggle, useSection } from './form.jsx';
 import { Costs } from './prices.jsx';
+import { Entra, Queries, Schedules, Sessions, System } from './system.jsx';
 
-const TABS = [['signin', 'Sign-in', 'user'], ['notifications', 'Notifications', 'bell'], ['requests', 'Access requests', 'key'], ['costs', 'Costs', 'wallet']];
+const TABS = [
+  ['signin', 'Sign-in', 'user'], ['notifications', 'Notifications', 'bell'], ['requests', 'Access requests', 'key'], ['costs', 'Costs', 'wallet'],
+  ['schedules', 'Schedules', 'clock'], ['metrics', 'Metrics', 'chart'], ['system', 'System', 'conf'],
+];
 
 export function Settings({ tab }) {
   const navigate = useNavigate();
@@ -17,52 +21,16 @@ export function Settings({ tab }) {
   const settings = useQuery({ queryKey: ['settings'], queryFn: () => api.get('/settings'), refetchInterval: shown === 'notifications' ? 5000 : false });
   if (settings.error && !settings.data) return <Failed error={settings.error} retry={settings.refetch} />;
   if (!settings.data) return <PageSkeleton />;
-  const View = { signin: SignIn, notifications: Notifications, requests: Requests, costs: Costs }[shown];
+  const View = { signin: SignIn, notifications: Notifications, requests: Requests, costs: Costs, schedules: Schedules, metrics: Queries, system: System }[shown];
   return (
     <div className="page set">
-      <div className="head" style={{ marginBottom: '.5rem' }}><div><h1>Settings</h1><p>Who can sign in, where messages go, who may ask for access, and what things cost. Changes apply at once and are recorded in the audit log.</p></div></div>
+      <div className="head" style={{ marginBottom: '.5rem' }}><div><h1>Settings</h1><p>Who can sign in, where messages go, what things cost, and how the console itself works. Changes apply at once and are recorded in the audit log.</p></div></div>
       <Tabs value={shown} onChange={v => navigate(`/settings/${v}`)} tabs={TABS} />
       {!settings.data.canStoreSecrets && <div style={{ marginBottom: '1rem' }}><Note tone="warn">Secrets cannot be stored yet. Set <span className="mono">KRO_ENCRYPTION_KEY</span> on the backend and restart it.</Note></div>}
       <View {...settings.data} />
     </div>
   );
 }
-
-const Toggle = ({ on, onChange, label, detail }) => <button type="button" role="switch" aria-checked={on} className="tog" onClick={() => onChange(!on)}><span><b>{label}</b>{detail && <small>{detail}</small>}</span><i className="sw" /></button>;
-const Secret = ({ stored, ...props }) => <input className="in mono" type="password" autoComplete="new-password" spellCheck="false" placeholder={stored ? 'Stored. Type to replace it.' : ''} {...props} />;
-const list = text => [...new Set(text.split(/[\s,;]+/).filter(Boolean))];
-
-/** Local copy of one section. The parent gives it a key made of the saved values, so saving starts it afresh. */
-function useSection(section, start, toBody = v => v) {
-  const refresh = useRefresh();
-  const [value, setValue] = useState(start);
-  const [state, setState] = useState({});
-  const [first] = useState(() => JSON.stringify(start));
-  const set = change => {
-    setValue(old => ({ ...old, ...change }));
-    setState({});
-  };
-  const save = async e => {
-    e.preventDefault();
-    setState({ busy: true });
-    try {
-      await api.put(`/settings/${section}`, toBody(value));
-      setState({});
-      toast('ok', 'Settings saved', true);
-      refresh();
-    } catch (x) {
-      setState({ error: x.message });
-    }
-  };
-  return { value, set, save, dirty: JSON.stringify(value) !== first, ...state };
-}
-
-const Foot = ({ form, children }) => (
-  <>
-    {form.error && <div role="alert" style={{ marginBottom: '.875rem' }}><Note tone="bad">{form.error}</Note></div>}
-    <div className="row"><button type="submit" className="btn pri" disabled={!form.dirty || form.busy}>{form.busy ? 'Saving' : 'Save'}</button>{children}</div>
-  </>
-);
 
 /** Sends with the saved settings, so unsaved changes have to be saved first. */
 function Test({ channel, dirty, ready }) {
@@ -80,19 +48,11 @@ function Test({ channel, dirty, ready }) {
   return <Button icon="forward" onClick={run} disabled={busy} deny={dirty ? 'Save your changes first.' : !ready && 'Fill this in and save it first.'}>{busy ? 'Sending' : 'Send a test'}</Button>;
 }
 
-function SignIn({ github, entra, roles, subscriptions }) {
+function SignIn({ github, roles, subscriptions }) {
   return (
-    <div className="grid g21">
+    <div className="grid g2" style={{ alignItems: 'start' }}>
       <GitHub key={JSON.stringify(github)} github={github} roles={roles} subscriptions={subscriptions} />
-      <div className="stack">
-        <Card icon="link" title="Azure DevOps" right={<Status tone={entra ? 'ok' : 'idle'} plate>{entra ? 'On' : 'Off'}</Status>}>
-          <p className="dim">People of your Microsoft Entra tenant. Set <span className="mono">ENTRA_TENANT_ID</span>, <span className="mono">ENTRA_CLIENT_ID</span> and <span className="mono">ENTRA_CLIENT_SECRET</span> where the backend runs.</p>
-        </Card>
-        <Card icon="shield" title="Email and password" right={<Status tone="ok" plate>On</Status>}>
-          <p className="dim" style={{ marginBottom: '.875rem' }}>For the first administrator, so you can always get back in.</p>
-          <Facts items={[['Lockout', '5 failed attempts, 15 minutes'], ['Session', 'Ends after 30 minutes without activity']]} />
-        </Card>
-      </div>
+      <div className="stack"><Entra /><Sessions /></div>
     </div>
   );
 }
@@ -100,7 +60,7 @@ function SignIn({ github, entra, roles, subscriptions }) {
 const CopyLine = ({ label, text }) => <div className="cpy"><span>{label}</span><code>{text}</code><Button icon="copy" className="ghost ic sm" onClick={() => copyText(text)} title={`Copy the ${label.toLowerCase()}`} aria-label={`Copy the ${label.toLowerCase()}`} /></div>;
 
 function GitHub({ github: g, roles, subscriptions }) {
-  const form = useSection('github', { enabled: g.enabled, clientId: g.clientId || '', clientSecret: '', organizations: g.organizations.join(', '), role: g.role || '', subscription: g.subscription || '' }, v => ({ ...v, organizations: list(v.organizations) }));
+  const form = useSection('github', { enabled: g.enabled, clientId: g.clientId || '', clientSecret: '', organizations: g.organizations.join(', '), role: g.role || '', subscription: g.subscription || '', url: g.url }, v => ({ ...v, organizations: list(v.organizations) }));
   const { value: v, set } = form;
   return (
     <Card icon="user" title="GitHub" sub="Only members of your organization get in" right={<Status tone={g.enabled ? 'ok' : 'idle'} plate>{g.enabled ? 'On' : 'Off'}</Status>}>
@@ -122,6 +82,7 @@ function GitHub({ github: g, roles, subscriptions }) {
           <label className="f">Default role for members<Select value={v.role} onChange={role => set({ role })} label="Default role" options={[['', 'No role until someone grants one'], ...roles.map(r => [r.id, r.name])]} /><small>Applies to everyone in these organizations.</small></label>
           <label className="f">On<Select value={v.subscription} onChange={subscription => set({ subscription })} label="Default scope" disabled={!v.role} options={[['', 'All subscriptions'], ...subscriptions.map(s => [s.id, s.name])]} /></label>
         </div>
+        <label className="f">GitHub address<input className="in mono" type="url" value={v.url} onChange={e => set({ url: e.target.value })} spellCheck="false" /><small>Only change this for GitHub Enterprise Server. A new address needs the client secret again.</small></label>
         <Foot form={form} />
       </form>
     </Card>

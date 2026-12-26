@@ -19,3 +19,4 @@ kubeconfig*
 .vscode/
 *.iml
 .DS_Store
+deploy/kubernetes/secret.yaml

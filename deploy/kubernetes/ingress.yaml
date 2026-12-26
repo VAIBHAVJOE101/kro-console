@@ -1,0 +1,33 @@
+# For ingress-nginx. That project ended in March 2026 and gets no more security fixes, so prefer httproute.yaml or another controller for a new
+# setup. Other controllers need their own way of doing what the annotations do.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: kro-console
+  namespace: kro-console
+  annotations:
+    # A shell lives in one backend, so each person has to stay on the same one.
+    nginx.ingress.kubernetes.io/affinity: cookie
+    nginx.ingress.kubernetes.io/affinity-mode: persistent
+    nginx.ingress.kubernetes.io/session-cookie-name: KRO_BACKEND
+    nginx.ingress.kubernetes.io/session-cookie-samesite: Lax
+    nginx.ingress.kubernetes.io/session-cookie-secure: "true"
+    # Only matters for streaming: live logs and shells stay open, so they must not be cut off or held back.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    # Behind Akamai, let only Akamai in. Use the address ranges of your Site Shield or Origin IP ACL.
+    # nginx.ingress.kubernetes.io/whitelist-source-range: "192.0.2.0/24,198.51.100.0/24"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [console.example.com]
+      secretName: kro-console-tls
+  rules:
+    - host: console.example.com # the name people open
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: kro-console, port: { name: http } }

@@ -26,7 +26,8 @@ export function Overview() {
   const clusters = fleet.data?.clusters || [];
   const production = clusters.filter(c => c.environment === 'prod');
   const shown = (production.length ? production : clusters).slice(0, 8);
-  const errors = useMetrics(['err'], shown.map(c => c.id), range);
+  const errors = useMetrics(['err', 'cpu'], shown.map(c => c.id), range);
+  const main = errors.data && !shown.some(c => errors.data.err?.[c.id]?.length) ? 'cpu' : 'err'; // without a gateway nobody counts errors
   if (fleet.error && !fleet.data) return <Failed error={fleet.error} retry={fleet.refetch} />;
   if (!fleet.data) return <PageSkeleton />;
   const onboard = access.platform('onboard');
@@ -68,8 +69,8 @@ export function Overview() {
           {rate != null && <Kpi label="Error rate" icon="pulse" tint={rate > 1 ? 'red' : 'grn'} value={<>{rate.toFixed(2)}<small>%</small></>} detail={rate > 1 ? <span className="up">Target is under 1%</span> : <span className="good">Within the 1% target</span>}><Trend data={trendOf(shown, 'err', mean)} color={rate > 1 ? 'var(--bad)' : 'var(--ok)'} /></Kpi>}
         </div>
         <div className="grid g21">
-          <Card icon="pulse" title={production.length ? 'Error rate in production' : 'Error rate'} right={<RangePicker value={range} onChange={v => view.set({ range: v })} />}>
-            <LineChart title="Error rate by cluster" height={330} format={METRICS.err.format} threshold={METRICS.err.threshold} loading={errors.isPending} series={shown.map(c => ({ name: c.id, color: clusterColor(clusters, c.id), data: errors.data?.err?.[c.id] }))} />
+          <Card icon={main === 'err' ? 'pulse' : 'chart'} title={`${METRICS[main].title}${production.length ? ' in production' : ''}`} right={<RangePicker value={range} onChange={v => view.set({ range: v })} />}>
+            <LineChart title={`${METRICS[main].title} by cluster`} height={330} max={METRICS[main].max} format={METRICS[main].format} threshold={METRICS[main].threshold} loading={errors.isPending} series={shown.map(c => ({ name: c.id, color: clusterColor(clusters, c.id), data: errors.data?.[main]?.[c.id] }))} />
           </Card>
           <Card icon="bell" title="Needs attention" right={<a href="#/monitoring/alerts">All alerts</a>}>
             {!alerts.length && <Empty title="Nothing is firing">Alerts from every cluster you can see appear here.</Empty>}
@@ -82,7 +83,7 @@ export function Overview() {
         ) : <div className="card"><div className="cb"><ClusterTable clusters={clusters} /></div></div>}
         <Availability clusters={clusters.filter(c => c.availability?.length)} />
         <div className="grid g3">
-          <Card icon="net" title="Requests today" sub="per second"><RequestsToday clusters={clusters} /></Card>
+          {requests.length > 0 && <Card icon="net" title="Requests today" sub="per second"><RequestsToday clusters={clusters} /></Card>}
           <Card icon="work" title="Workload health">
             <div className="wh">{KINDS.map(([key, name]) => {
               const t = add(clusters.map(c => c.workloads[key]));

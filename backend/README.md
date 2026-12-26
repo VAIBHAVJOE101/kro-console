@@ -15,7 +15,7 @@ Any JDK from 21 up works. The classes are always compiled for Java 21.
 
 ## Settings
 
-All settings are environment variables, defined in `src/main/resources/application.yml`. Each may instead be a file of the same name in `/run/secrets/kro` (or `KRO_SECRETS_DIR`), as Docker and Kubernetes mount secrets.
+Most settings are on the [Settings page](../README.md#settings-page) and stored in the database: schedules, limits, sessions, metric queries, sign-in, notifications and prices. The variables below are what the backend needs before it can read them, and starting values that count until somebody saves the page. They are defined in `src/main/resources/application.yml`. Each may instead be a file of the same name in `/run/secrets/kro` (or `KRO_SECRETS_DIR`), as Docker and Kubernetes mount secrets.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -27,8 +27,8 @@ All settings are environment variables, defined in `src/main/resources/applicati
 | `KRO_DB_POOL` | `10` | Connections per backend |
 | `KRO_ENCRYPTION_KEY` | empty | 32 random bytes in base64, from `openssl rand -base64 32`. Needed to onboard with a token. With local H2, one is created in `data/encryption.key` |
 | `KRO_ENCRYPTION_OLD_KEYS` | empty | Earlier keys, separated by commas. See below |
-| `KRO_ALLOWED_API_SERVERS` | any | Hosts that may be onboarded, such as `*.azmk8s.io,10.0.0.4` |
-| `KRO_SESSION_MAX` | `12h` | Longest time before signing in again |
+| `KRO_ALLOWED_API_SERVERS` | any | Hosts that may be onboarded, such as `*.azmk8s.io,10.0.0.4`. Starting value |
+| `KRO_SESSION_MAX` | `12h` | Longest time before signing in again. Starting value |
 | `KRO_MANAGEMENT_PORT`, `KRO_MANAGEMENT_ADDRESS` | `8081`, `127.0.0.1` | Health and metrics. No sign-in, so do not publish this port |
 | `KRO_AUDIT_STDOUT` | `off` | Set to `info` to also write audit entries to the log |
 | `LOGGING_STRUCTURED_FORMAT_CONSOLE` | empty | Set to `ecs` for JSON log lines |
@@ -41,8 +41,8 @@ All settings are environment variables, defined in `src/main/resources/applicati
 | `KRO_GITHUB_ORGS` | empty | Organizations whose members may sign in, separated by commas. Without one, only people in `KRO_ADMINS` get in |
 | `KRO_GITHUB_DEFAULT_ROLE` | `viewer` | Role id that members get everywhere |
 | `KRO_GITHUB_URL` | `https://github.com` | Address of your GitHub Enterprise Server |
-| `KRO_WEBHOOK_HOSTS` | empty | More hosts that Teams messages may go to, besides `*.logic.azure.com` and `*.api.powerplatform.com` |
-| `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET` | empty | Turns on Microsoft sign-in |
+| `KRO_WEBHOOK_HOSTS` | empty | More hosts that Teams messages may go to, besides `*.logic.azure.com` and `*.api.powerplatform.com`. Starting value |
+| `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET` | empty | Turns on Microsoft sign-in. Used until it is saved on the Settings page |
 | `KRO_SECURE_COOKIE` | `false` | `true` in production. Browsers then only send the session over HTTPS |
 | `KRO_FORWARD_HEADERS` | `none` | `framework` in production, which trusts the proxy in front. Never expose the backend directly with it |
 
@@ -54,7 +54,7 @@ Before opening the console to other computers, set `KRO_SAMPLE=false` or your ow
 
 **Microsoft Entra ID, for Azure DevOps.** Azure DevOps organizations sign in through Entra. Register an app in your tenant with a Web redirect ending in `/login/oauth2/code/entra`, and create a client secret. A real tenant id is required.
 
-**Password.** Set `KRO_ADMIN_EMAIL` and `KRO_ADMIN_PASSWORD` for the first account. Five wrong tries lock that email and address for 15 minutes, and thirty lock the address.
+**Password.** Set `KRO_ADMIN_EMAIL` and `KRO_ADMIN_PASSWORD` for the first account. Five wrong tries lock that email and address for 15 minutes, and thirty lock the address. Settings, Sign-in can change that.
 
 Someone who signs in without a grant sees nothing until an admin grants a role.
 
@@ -68,25 +68,38 @@ A token is encrypted with AES-256-GCM and tied to its cluster before it is store
 
 To change the encryption key, put the new one in `KRO_ENCRYPTION_KEY` and the old one in `KRO_ENCRYPTION_OLD_KEYS`, then restart. The backend encrypts every token and settings secret again, and the old key can be removed.
 
+## Background jobs
+
+`jobs/Jobs` runs everything that happens by itself. It looks once a second for what is due, and reads the schedule from the settings each time, so a change needs no restart. The last run of each job is in the table `job_run`.
+
+| Job | Usual | Does |
+| --- | --- | --- |
+| `measure` | `2m` | Reads use of every workload |
+| `optimize` | `1m` | Applies policies |
+| `alerts` | `30s` | Looks for alerts to announce |
+| `budgets` | `1h` | Compares forecasts with budgets |
+| `messages` | `3s` | Delivers waiting messages. Always on |
+| `cleanup` | `6h` | Removes old records. Always on |
+
 ## Notifications
 
-Messages wait in the `notification` table and are sent in the background, up to six times over about two hours. Settings, Notifications shows the latest ones and why they failed. New alerts are looked for every 30 seconds, and those found together go out as one message. Each alert is announced once.
+Messages wait in the `notification` table and are sent in the background, up to six times over about two hours. Settings, Notifications shows the latest ones and why they failed. New alerts are looked for every 30 seconds unless you change the schedule, and those found together go out as one message. Each alert is announced once.
 
 ## Optimization
 
-Every two minutes `UsageSampler` reads current use from metrics-server and keeps the highest value per container and hour for 8 days, so Prometheus is not needed. Clusters without metrics-server get costs, but no recommendations.
+`UsageSampler` reads current use from metrics-server and keeps the highest value per container and hour for 8 days, so Prometheus is not needed. Clusters without metrics-server get costs, but no recommendations.
 
 - The next CPU request is the 95th percentile of the hourly peaks of 7 days plus the headroom. The next memory request is the highest use plus the headroom.
 - Differences under 10% or under 10m and 32 MiB are ignored. Limits are never lowered. A container that was killed for memory gets 20% or 100 MiB more than its limit, whichever is larger.
 - CPU or memory is left alone when a HorizontalPodAutoscaler scales by it. Workloads with a VerticalPodAutoscaler are skipped.
 - A deployment counts as unused when its CPU stayed at or below 5m for 72 hours. KEDA workloads are never proposed.
-- `Optimizer` runs every minute. A lease in the database makes sure that only one backend does.
+- A lease in the database makes sure that only one backend applies policies.
 - The cluster account needs to update deployments, stateful sets and daemon sets. `deploy/cluster-access/read-only.yaml` is enough for recommendations.
 - Disconnecting a cluster wakes its sleeping workloads first.
 
 ## Several backends
 
-Backends keep nothing important in memory. Sessions, lockouts, clusters and the audit log are in PostgreSQL. A replaced token or disconnected cluster is noticed at the next request, and a changed grant within five seconds. Sample data is the exception: each backend simulates its own, so use one backend with it.
+Backends keep nothing important in memory except open shells. With polling, the proxy has to send each person to the same backend, or a shell is not found. The files in `deploy/kubernetes` use a cookie for that. A WebSocket stays on one backend by itself. Sessions, lockouts, clusters and the audit log are in PostgreSQL. A replaced token or disconnected cluster is noticed at the next request, and a changed grant within five seconds. Sample data is the exception: each backend simulates its own, so use one backend with it.
 
 | Path | Use |
 | --- | --- |
@@ -111,12 +124,13 @@ api/ (HTTP, SSE, WebSocket)
 
 | Package | Contents |
 | --- | --- |
-| `api` | Controllers, log stream, shell socket, error format |
+| `api` | Controllers, log stream, shell socket, both also as polling, error format |
 | `access` | People, roles, grants, and the policy that decides |
 | `alert` | Alerts, with acknowledge and silence |
 | `audit` | Append-only log, each entry hashed with the one before |
 | `cluster` | Resource operations, fleet summaries, secret masking |
 | `optimize` | Costs, measurements, recommendations, policies and automatic changes |
+| `jobs` | Schedules of everything that runs by itself |
 | `kubernetes` | Connecting by token or kubeconfig, real clusters, Prometheus |
 | `sample` | Sample clusters, logs, metrics, shell |
 | `security` | Sign-in, sessions, OAuth, startup checks |
@@ -125,11 +139,11 @@ The database refuses to change or delete audit entries. Someone with full databa
 
 ### Prometheus
 
-Give each cluster's Prometheus address when you onboard it. The queries are in `application.yml` under `kro.prometheus.queries`. Request, error and latency queries assume the NGINX ingress controller, so change them if you use another gateway. Without Prometheus the charts over time stay empty and everything else works.
+Give each cluster's Prometheus address when you onboard it. The queries are in `kubernetes/Queries.java` and can be replaced under Settings, Metrics. Queries for a whole cluster assume ingress-nginx until you choose another gateway there. For one application the backend tries your own query, Istio, Spring Boot and OpenTelemetry, and uses the first that has data. Without Prometheus the charts over time stay empty and everything else works.
 
 ## API
 
-Everything is under `/api` and needs a session, except `/api/auth`. Changes need the `XSRF-TOKEN` cookie sent back as the `X-XSRF-TOKEN` header. Errors are `application/problem+json`, and `detail` is a sentence you can show to people.
+There are only GET and POST, because some networks refuse PUT and DELETE. A POST to an object changes it, and a POST to its address plus `/delete` removes it. Everything is under `/api` and needs a session, except `/api/auth`. Changes need the `XSRF-TOKEN` cookie sent back as the `X-XSRF-TOKEN` header. Errors are `application/problem+json`, and `detail` is a sentence you can show to people.
 
 | Path | Purpose |
 | --- | --- |
@@ -138,18 +152,22 @@ Everything is under `/api` and needs a session, except `/api/auth`. Changes need
 | `GET /fleet`, `GET /clusters/{cluster}` | Summaries. One cluster also lists its kinds and namespaces |
 | `GET /metrics`, `GET /clusters/{cluster}/metrics/{pods\|nodes}`, `GET /clusters/{cluster}/usage` | Charts and current use |
 | `GET, POST /clusters/{cluster}/resources/{kind}` | List and create |
-| `GET, PUT, DELETE /clusters/{cluster}/resources/{kind}/{namespace}/{name}` | One object. Use `-` as the namespace for cluster-wide kinds |
+| `GET, POST /clusters/{cluster}/resources/{kind}/{namespace}/{name}`, `POST .../{name}/delete` | One object. Use `-` as the namespace for cluster-wide kinds |
 | `POST .../{name}/actions/{action}`, `POST .../{name}/reveal` | Scale, restart, roll back and so on; show a secret value |
 | `GET /clusters/{cluster}/logs/{namespace}/stream`, `.../text` | Live logs and download |
+| `GET /clusters/{cluster}/logs/{namespace}/since` | New log lines without a stream |
 | `WS /ws/exec` | Shell in a container |
+| `POST /shell`, `POST /shell/{id}/{input\|output\|close}` | The same without a WebSocket |
+| `GET /clusters/{cluster}/traffic` | Requests, Kafka and network of one workload |
 | `POST /onboarding/test`, `POST /onboarding/kubernetes` | Test and connect a cluster: `server`, `token`, `certificate` |
-| `PUT /clusters/{cluster}/credentials` | Replace its token |
-| `POST /subscriptions`, `PUT, DELETE /subscriptions/{id}`, `GET /tenants` | Manage subscriptions |
-| `GET /settings`, `PUT /settings/{github\|email\|teams\|notices\|requests}`, `POST /settings/test/{teams\|email}` | The Settings page. Secrets are never returned |
-| `GET, POST /requests`, `POST /requests/{id}/{approve\|deny}`, `DELETE /requests/{id}` | Access requests |
+| `POST /clusters/{cluster}/credentials` | Replace its token |
+| `POST /subscriptions`, `POST /subscriptions/{id}`, `POST /subscriptions/{id}/delete`, `GET /tenants` | Manage subscriptions |
+| `GET /settings`, `POST /settings/{github\|email\|teams\|notices\|requests}`, `POST /settings/test/{teams\|email}` | The Settings page. Secrets are never returned |
+| `GET /settings/system`, `POST /settings/{jobs\|limits\|connection\|sessions\|queries\|entra}`, `POST /settings/jobs/{id}/run`, `POST /settings/queries/try` | How the console itself works |
+| `GET, POST /requests`, `POST /requests/{id}/{approve\|deny}`, `POST /requests/{id}/delete` | Access requests |
 | `GET /optimize?cluster=` | Costs, recommendations and unused objects |
 | `POST /optimize/apply`, `GET /optimize/changes`, `POST /optimize/changes/{id}/undo` | Apply recommendations, see and undo changes |
-| `GET, POST /optimize/policies`, `PUT, DELETE /optimize/policies/{id}`, `GET, PUT /optimize/prices`, `PUT /optimize/currency` | Policies, prices and currency |
+| `GET, POST /optimize/policies`, `POST /optimize/policies/{id}`, `POST /optimize/policies/{id}/delete`, `GET, POST /optimize/prices`, `POST /optimize/currency` | Policies, prices and currency |
 | `GET /search`, `/alerts`, `/audit`, `/access`, `/onboarding` | The other pages |
 
 `{kind}` is the plural name, such as `pods`, and `plural.group` for custom resources, such as `certificates.cert-manager.io`.

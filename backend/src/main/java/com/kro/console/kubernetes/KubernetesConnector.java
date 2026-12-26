@@ -3,8 +3,8 @@ package com.kro.console.kubernetes;
 import com.kro.console.cluster.ClusterGateway;
 import com.kro.console.cluster.ClusterStore;
 import com.kro.console.cluster.ResourceKind;
+import com.kro.console.settings.SettingsStore;
 import com.kro.console.support.ApiException;
-import com.kro.console.support.KroProperties;
 import com.kro.console.support.SecretBox;
 import io.fabric8.kubernetes.client.Config;
 import io.fabric8.kubernetes.client.ConfigBuilder;
@@ -29,14 +29,14 @@ import org.springframework.stereotype.Component;
 @Component
 public class KubernetesConnector {
     private final Kubeconfig kubeconfig;
-    private final KroProperties properties;
+    private final SettingsStore settings;
     private final ClusterStore store;
     private final SecretBox secrets;
     private final Map<String, KubernetesClient> clients = new ConcurrentHashMap<>();
 
-    public KubernetesConnector(Kubeconfig kubeconfig, KroProperties properties, ClusterStore store, SecretBox secrets) {
+    public KubernetesConnector(Kubeconfig kubeconfig, SettingsStore settings, ClusterStore store, SecretBox secrets) {
         this.kubeconfig = kubeconfig;
-        this.properties = properties;
+        this.settings = settings;
         this.store = store;
         this.secrets = secrets;
     }
@@ -64,7 +64,7 @@ public class KubernetesConnector {
         if (before != null) {
             before.close();
         }
-        return new KubernetesGateway(c.id(), client, c.prometheusUrl(), properties.prometheus().queries());
+        return new KubernetesGateway(c.id(), client, c.prometheusUrl(), settings::queries);
     }
 
     private KubernetesClient client(Way way) {
@@ -90,7 +90,7 @@ public class KubernetesConnector {
             throw ApiException.notFound("The backend's kubeconfig has no context called " + way.context + ".");
         }
         try (KubernetesClient client = client(way)) {
-            KubernetesGateway g = new KubernetesGateway("test", client, null, Map.of());
+            KubernetesGateway g = new KubernetesGateway("test", client, null, Map::of);
             // Asked first, because /version may answer without checking the token.
             boolean pods = g.allowed("list", "", "pods", "");
             boolean nodes = g.allowed("list", "", "nodes", "");

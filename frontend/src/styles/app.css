@@ -430,3 +430,11 @@ label.f textarea.in,textarea.in{height:auto;padding:.625rem .8125rem;resize:vert
 .nsb .hbars{grid-template-columns:1fr 1fr;gap:.9375rem 2.5rem}
 @media(max-width:820px){.hrs{grid-template-columns:1fr 1fr}.hrs .days,.hrs label:last-child{grid-column:1/-1}.days{flex-wrap:wrap}.nsb .hbars{grid-template-columns:1fr}}
 .mb.stack>.tw{margin-bottom:.75rem}
+
+/* ---------- traffic, and what to do when nobody measures it ---------- */
+.miss{border:1px solid var(--line);background:var(--zone);border-radius:1.125rem;padding:1.125rem 1.25rem}.miss h3{display:flex;align-items:center;gap:.5rem;margin:0 0 .375rem}.miss>p{margin:0 0 .875rem}.miss.flat{border:0;background:none;padding:0}
+.way{background:var(--panel);border:1px solid var(--line);border-radius:.875rem;margin-top:.5rem}.way summary{display:flex;align-items:center;gap:.625rem;padding:.6875rem .875rem;cursor:pointer;list-style:none}.way summary::-webkit-details-marker{display:none}.way summary::after{content:"";width:.4375rem;height:.4375rem;border:solid var(--ink3);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-left:auto;flex:none}.way[open] summary::after{transform:rotate(-135deg)}.way summary b{font-weight:500}.way>div{padding:0 .875rem .875rem;line-height:1.55;color:var(--ink2)}.way p{margin:0 0 .75rem}.way p:last-child{margin:0}
+.snip{position:relative}.snip pre{margin:0;padding:.75rem .875rem;max-height:18rem;overflow:auto}.snip .btn{position:absolute;right:.5rem;top:.5rem}
+.jobs .f{margin:0}.qry textarea.in{font-family:var(--mono);font-size:max(10.5px,.8125rem);min-height:4.25rem}.qry .f{margin-bottom:.375rem}.qry{padding:.875rem 0;border-top:1px solid var(--line)}.qry:first-of-type{border-top:0}
+.jl{display:grid}.jr{display:grid;grid-template-columns:auto minmax(12rem,1fr) 11rem 13rem auto;gap:1rem;align-items:center;padding:.8125rem 0;border-top:1px solid var(--line)}.jr:first-child{border-top:0}.jr b,.jr small{display:block}.jr b{font-weight:500}.jr small{color:var(--ink3);font-size:max(10.5px,.8125rem)}.swb{border:0;background:none;padding:0;display:grid}.swb:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:1100px){.jr{grid-template-columns:auto minmax(0,1fr) auto}.jr>.in,.jr>.jt{grid-column:2}}

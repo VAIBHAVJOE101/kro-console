@@ -84,8 +84,8 @@ public class PolicyStore {
         return db.sql("update optimization_run set state = ?, note = ? where id = ? and state = ?").param(state).param(text).param(r.id()).param(r.state()).update() == 1;
     }
 
-    void forgetOld() {
-        db.sql("delete from optimization_run where created_at < ? and state not in ('checking', 'asleep')").param(Timestamp.from(Instant.now().minus(Duration.ofDays(180)))).update();
+    void forgetOld(int days) {
+        db.sql("delete from optimization_run where created_at < ? and state not in ('checking', 'asleep')").param(Timestamp.from(Instant.now().minus(Duration.ofDays(days)))).update();
     }
 
     /** True for the one backend that may do the job until the time is over. */

@@ -33,7 +33,7 @@ import org.springframework.web.client.RestClientException;
 /**
  * GitHub and Microsoft Entra ID. Entra covers Azure DevOps, because Azure DevOps organizations sign in through it.
  * Ids and groups carry the provider's name, so one provider can never hand out another one's grants.
- * GitHub follows the Settings page, so a change there works without a restart.
+ * Both follow the Settings page, so a change there works without a restart.
  */
 @Component
 public class OAuthClients implements ClientRegistrationRepository {
@@ -43,45 +43,48 @@ public class OAuthClients implements ClientRegistrationRepository {
     private static final ParameterizedTypeReference<List<Map<String, Object>>> LIST = new ParameterizedTypeReference<>() {};
     private final SettingsStore settings;
     private final KroProperties properties;
-    private final ClientRegistration entra;
-    private final String gitHub;
-    private final String gitHubApi;
 
     public OAuthClients(KroProperties properties, SettingsStore settings) {
         this.settings = settings;
         this.properties = properties;
-        gitHub = properties.auth().github().url().replaceAll("/+$", "");
-        gitHubApi = gitHub.equals("https://github.com") ? "https://api.github.com" : gitHub + "/api/v3"; // GitHub Enterprise Server
         KroProperties.Client c = properties.auth().entra();
-        if (c.configured()) {
-            if (c.tenantId().isBlank() || List.of("common", "organizations", "consumers").contains(c.tenantId())) {
-                throw new IllegalStateException("ENTRA_TENANT_ID must be the id of your own tenant, so that accounts from other tenants cannot sign in.");
-            }
-            String base = "https://login.microsoftonline.com/" + c.tenantId();
-            entra = ClientRegistration.withRegistrationId(ENTRA).clientName("Microsoft Entra ID").clientId(c.clientId()).clientSecret(c.clientSecret())
-                    .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE).redirectUri("{baseUrl}/login/oauth2/code/{registrationId}").scope("openid", "profile", "email")
-                    .authorizationUri(base + "/oauth2/v2.0/authorize").tokenUri(base + "/oauth2/v2.0/token").jwkSetUri(base + "/discovery/v2.0/keys").issuerUri(base + "/v2.0").userNameAttributeName("sub").build();
-        } else {
-            entra = null;
+        if (c.configured() && (c.tenantId().isBlank() || List.of("common", "organizations", "consumers").contains(c.tenantId()))) {
+            throw new IllegalStateException("ENTRA_TENANT_ID must be the id of your own tenant, so that accounts from other tenants cannot sign in.");
         }
+    }
+
+    private static String api(String gitHub) {
+        return gitHub.equals("https://github.com") ? "https://api.github.com" : gitHub + "/api/v3"; // GitHub Enterprise Server
+    }
+
+    private ClientRegistration entra() {
+        SettingsStore.Entra e = settings.entra();
+        if (!e.enabled()) {
+            return null;
+        }
+        String base = "https://login.microsoftonline.com/" + e.tenantId();
+        return ClientRegistration.withRegistrationId(ENTRA).clientName("Microsoft Entra ID").clientId(e.clientId()).clientSecret(settings.entraSecret())
+                .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE).redirectUri("{baseUrl}/login/oauth2/code/{registrationId}").scope("openid", "profile", "email")
+                .authorizationUri(base + "/oauth2/v2.0/authorize").tokenUri(base + "/oauth2/v2.0/token").jwkSetUri(base + "/discovery/v2.0/keys").issuerUri(base + "/v2.0").userNameAttributeName("sub").build();
     }
 
     /** Null means that this provider is off. */
     @Override
     public ClientRegistration findByRegistrationId(String id) {
         if (ENTRA.equals(id)) {
-            return entra;
+            return entra();
         }
         SettingsStore.GitHub g = settings.gitHub();
         if (!GITHUB.equals(id) || !g.enabled()) {
             return null;
         }
+        String gitHub = settings.gitHubUrl();
         return CommonOAuth2Provider.GITHUB.getBuilder(GITHUB).clientId(g.clientId()).clientSecret(settings.gitHubSecret()).scope("read:user", "user:email", "read:org")
-                .authorizationUri(gitHub + "/login/oauth/authorize").tokenUri(gitHub + "/login/oauth/access_token").userInfoUri(gitHubApi + "/user").build();
+                .authorizationUri(gitHub + "/login/oauth/authorize").tokenUri(gitHub + "/login/oauth/access_token").userInfoUri(api(gitHub) + "/user").build();
     }
 
     public boolean has(String id) {
-        return ENTRA.equals(id) ? entra != null : settings.gitHub().enabled();
+        return ENTRA.equals(id) ? settings.entra().enabled() : settings.gitHub().enabled();
     }
 
     /** GitHub knows this person, but they are not in an allowed organization. Nothing about them is stored except the audit entry. */
@@ -99,7 +102,7 @@ public class OAuthClients implements ClientRegistrationRepository {
         OAuth2User user = new DefaultOAuth2UserService().loadUser(request);
         JdkClientHttpRequestFactory http = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
         http.setReadTimeout(Duration.ofSeconds(10));
-        RestClient api = RestClient.builder().requestFactory(http).baseUrl(gitHubApi).defaultHeaders(h -> h.setBearerAuth(request.getAccessToken().getTokenValue())).defaultHeader("Accept", "application/vnd.github+json").build();
+        RestClient api = RestClient.builder().requestFactory(http).baseUrl(api(settings.gitHubUrl())).defaultHeaders(h -> h.setBearerAuth(request.getAccessToken().getTokenValue())).defaultHeader("Accept", "application/vnd.github+json").build();
         Map<String, Object> attributes = new LinkedHashMap<>(user.getAttributes());
         List<String> groups = new ArrayList<>();
         List<String> allowed = settings.gitHub().organizations();

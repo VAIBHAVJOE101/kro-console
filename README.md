@@ -124,6 +124,36 @@ In Teams, open the channel's menu, choose **Workflows**, pick the template that 
 
 Somebody who presses a button they may not use can choose **Request access**. Administrators hear about it through Teams, email and the console, and approve or deny it under Access, Requests. An approval creates a grant, which ends by itself if a time was chosen. Settings, Access requests decides who may ask: everyone, or only certain teams and people.
 
+**How the console works**
+
+These tabs replace settings that used to be fixed in the backend.
+
+| Tab | What you can change |
+| --- | --- |
+| Schedules | How often the console measures, applies policies, looks for alerts, checks budgets and cleans up. An interval such as `5m`, or a cron line such as `0 2 * * 1-5`. Each job shows its last and next run and has **Run now** |
+| Metrics | The gateway you use, and every Prometheus query, with **Try** |
+| System | Streaming or polling, which hosts may be contacted, how careful automatic changes are, how long records are kept |
+| Sign-in | GitHub, Microsoft, session length, lockout |
+
+The database, the encryption key, the ports and the first administrators stay in the environment, because the backend needs them before it can read this page.
+
+### Where metrics come from
+
+| What you see | Source |
+| --- | --- |
+| Current CPU and memory | metrics-server |
+| Charts over time | The Prometheus address of the cluster |
+| Requests, errors and p95 of a whole cluster | Prometheus metrics of the gateway: ingress-nginx, Istio or Traefik |
+| Requests of one application | The first of these with data: your own query, Istio, Spring Boot, OpenTelemetry or an eBPF agent such as Beyla |
+| Kafka messages per second and messages waiting | The application's own Kafka client metrics, or kafka-exporter for waiting messages |
+| Network in and out of one application | The kubelet's container metrics |
+
+Open a deployment and choose **Traffic**. It says how work reaches the application (a route, its own load balancer, a service inside the cluster, or a Kafka topic), draws only what is measured, and explains how to get the rest, with YAML to copy. A Kafka consumer is recognized by its KEDA scaler or its environment variables. If the consumer group is not found, add the annotation `kro.dev/kafka-group` to the deployment.
+
+Metric names differ between versions. If a chart stays empty, compare the query under Settings, Metrics with what your Prometheus has.
+
+The **service map** is not measured. It is read from routes, services, selectors and Kafka settings, so it shows how work reaches an application but not which application calls which. Those are listed behind it as "same namespace".
+
 ### Optimize costs
 
 **Optimize** in the sidebar has four tabs.
@@ -145,7 +175,7 @@ Somebody who presses a button they may not use can choose **Request access**. Ad
 
 Automatic changes are careful by design:
 
-- They need 72 hours of measurements. Recommendations need 24.
+- They need 72 hours of measurements. Recommendations need 24. These and the other times below are under Settings, System.
 - A size goes down by at most the step you choose (50% to start with), at most doubles, and then rests for the pause you choose (24 hours to start with). You can allow changes only at certain times.
 - At most five workloads per cluster are being changed at once. Each resize is watched for 15 minutes. If pods stop being ready or run out of memory, the old size comes back and the workload is left alone for 7 days.
 - Stateful sets, and workloads that Argo CD or Flux manage, are skipped unless the policy includes them. System namespaces need a policy of their own.
@@ -170,22 +200,49 @@ Changing the currency asks for an exchange rate and converts prices, recorded co
 
 1. **Image.** `docker build -t <registry>/kro-console:0.1.0 .`, then push it.
 2. **Database.** Create an empty PostgreSQL 14 or newer database with its own user. The backend creates the tables. Use TLS across a network: `jdbc:postgresql://host/kro?sslmode=verify-full`.
-3. **Settings.** In Kubernetes, put them in one secret. Each key is mounted as a file:
+3. **Configure.** The files are in [`deploy/kubernetes`](deploy/kubernetes). Frontend and backend are one image, so there is one deployment with two pods.
+
+   | File | What to change |
+   | --- | --- |
+   | `kustomization.yaml` | Your registry and version, and whether to use `ingress.yaml` or `httproute.yaml` |
+   | `config.yaml` | Database address, first administrators |
+   | `secret.example.yaml` | Copy it to `secret.yaml` and fill it in. Git ignores the copy |
+   | `ingress.yaml` or `httproute.yaml` | Host name and, for the first, the TLS secret |
+   | `network-policy.yaml` | Namespaces of your ingress controller and Prometheus |
+   | `postgres.yaml` | Only for trying it out, without backups |
+
+4. **Deploy.**
 
    ```powershell
-   kubectl create namespace kro-console
-   kubectl -n kro-console create secret generic kro-console --from-env-file=production.env
+   kubectl apply -f deploy/kubernetes/namespace.yaml
+   kubectl apply -f deploy/kubernetes/secret.yaml
+   kubectl apply -k deploy/kubernetes
+   kubectl -n kro-console rollout status deployment kro-console
    ```
 
-   `production.env` needs at least `KRO_DB_URL`, `KRO_DB_USER`, `KRO_DB_PASSWORD`, `KRO_ENCRYPTION_KEY`, and an administrator: `KRO_ADMINS` with GitHub or Microsoft sign-in, or `KRO_ADMIN_EMAIL` and `KRO_ADMIN_PASSWORD`. The [backend README](backend/README.md#settings) lists all settings.
-4. **Deploy.** Set your image, host name and namespaces in [`deploy/kubernetes/console.yaml`](deploy/kubernetes/console.yaml), then `kubectl apply -f deploy/kubernetes/console.yaml`. It runs two replicas behind an HTTPS ingress.
+   The [backend README](backend/README.md#settings) lists all variables. After changing one, run `kubectl -n kro-console rollout restart deployment kro-console`.
 5. **Back up** the database and, separately, the encryption key. Without the key, every cluster token and every secret on the Settings page has to be entered again.
+
+### Behind Akamai
+
+The browser only sends GET and POST, because Akamai refuses PUT and DELETE unless they are allowed for the property. In the property:
+
+- Allow POST.
+- Do not cache `/api`, `/login` and `/oauth2`. Files under `/assets` have a hash in their name and can be cached.
+- Send the host name people open to the origin (Forward Host Header: Incoming Host Header). Sign-in addresses and cookies depend on it.
+- Let the origin take at least 15 seconds to answer.
+- Pass the cookie `KRO_BACKEND` through. A shell lives in one pod, and this cookie keeps each person there.
+
+Then in the console:
+
+- Settings, System: choose **Polling**. Logs and shells then use short requests instead of a stream and a WebSocket. Everything else always does.
+- Settings, Sign-in: enter `True-Client-IP` as the header with the visitor's address, after switching that header on in Akamai. Otherwise the lockout and the audit log see Akamai's address. Only do this when the ingress accepts nobody but Akamai, because anyone else could send a false address. `ingress.yaml` has a line for the allowed ranges.
 
 What production mode and the deployment give you:
 
 | Area | What is in place |
 | --- | --- |
-| Sign-in | GitHub, Microsoft Entra ID or password. Lockout after failed tries. Sessions end after 30 idle minutes and after 12 hours at most |
+| Sign-in | GitHub, Microsoft Entra ID or password. Lockout after failed tries. Sessions end after 30 idle minutes and after 12 hours at most, both adjustable |
 | Secrets | Cluster tokens encrypted with AES-256-GCM. The key stays outside the database and can be replaced |
 | Audit | Every action, allowed or denied. The database refuses changes to entries, each entry is chained to the one before, and entries can be sent to a SIEM through the log |
 | Availability | Several backends can share one database. Sign-ins survive restarts. Health checks, graceful shutdown, a disruption budget |
@@ -212,7 +269,9 @@ The backend tests run twice, on H2 and on a PostgreSQL they start themselves.
 
 - **A real cluster.** Onboarding, reading and token replacement were tested against a simulated API server over HTTPS with its own CA.
 - **Optimizing real workloads.** Policies were tested with sample clusters. Start with Recommend, then try Automatic on one development namespace.
-- **The Docker image, compose file and Kubernetes files.** They were written on a computer without Docker, so only their syntax was checked.
+- **The Docker image, compose file and Kubernetes files.** They were written on a computer without Docker or a cluster. A test checks that Kubernetes knows every field in the Kubernetes files, but they were never applied.
+- **Akamai.** Polling, POST and the address header were tested without Akamai in between.
+- **Metric queries for Istio, Spring Boot, OpenTelemetry and Kafka.** They follow the usual metric names and were only run against a simulated Prometheus.
 - **Real GitHub, Entra, Teams and mail servers.** GitHub, Teams and email were tested against stand-ins on the same computer.
 - **Java 21 itself.** It was built and tested on JDK 27, compiling for 21.
 - **An outside security review and a load test.** Do both before many people depend on it.

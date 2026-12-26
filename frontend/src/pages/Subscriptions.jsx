@@ -94,7 +94,7 @@ function SubscriptionForm({ old, tenants }) {
     setState({ busy: true });
     const body = { ...s, budget: s.budget === '' ? null : Number(s.budget) };
     try {
-      await (old ? api.put(`/subscriptions/${old.id}`, body) : api.post('/subscriptions', body));
+      await (old ? api.post(`/subscriptions/${old.id}`, body) : api.post('/subscriptions', body));
       closeModal();
       toast('ok', old ? `${s.name} saved` : `${s.name} added`, true);
       refresh();

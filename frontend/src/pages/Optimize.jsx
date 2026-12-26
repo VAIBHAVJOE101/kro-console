@@ -153,10 +153,10 @@ function Recommendations({ d }) {
     <Card icon="scale" title="Recommendations" sub={rows.length ? plural(rows.length, 'workload') : undefined} className="opt"
       right={chosen.length > 0 && <Button className="pri sm" onClick={run}>Apply {chosen.length}</Button>}>
       {!rows.length ? (
-        <Empty title={measured < 24 ? 'Still measuring' : 'Everything fits'}>{measured < 24 ? `Recommendations need 24 hours of measurements. There are ${measured} so far.` : 'No workload reserves much more than it uses.'}</Empty>
+        <Empty title={measured < d.hoursNeeded ? 'Still measuring' : 'Everything fits'}>{measured < d.hoursNeeded ? `Recommendations need ${d.hoursNeeded} hours of measurements. There are ${measured} so far.` : 'No workload reserves much more than it uses.'}</Empty>
       ) : (
         <>
-          {measured < 24 && <div style={{ marginBottom: '1rem' }}><Note>Still measuring. Most recommendations need 24 hours of measurements, and there are {measured} so far.</Note></div>}
+          {measured < d.hoursNeeded && <div style={{ marginBottom: '1rem' }}><Note>Still measuring. Most recommendations need {d.hoursNeeded} hours of measurements, and there are {measured} so far.</Note></div>}
           <Table
             columns={[{ width: 2.75, className: 'ck', raw: <input type="checkbox" aria-label="Select all" checked={every} onChange={() => setPicked(every ? [] : usable.map(idOf))} /> }, { head: 'Workload' }, { head: 'Now', width: 13, priority: 3 }, { head: 'Proposed', width: 15, priority: 2 }, { head: 'Frees', width: 6, right: true }]}
             rows={page.map(({ workload: w, waiting }) => {

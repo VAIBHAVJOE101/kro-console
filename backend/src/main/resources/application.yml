@@ -1,8 +1,4 @@
 spring:
-  task:
-    scheduling:
-      pool:
-        size: 3 # so a slow mail server does not hold up the alert check
   application:
     name: kro-backend
   config:
@@ -70,6 +66,8 @@ logging:
     # Set to info to also write every audit entry to the log, for a SIEM to collect.
     kro.audit: ${KRO_AUDIT_STDOUT:off}
 
+# Schedules, limits, metric queries, sign-in, notifications and prices are on the Settings page. Here is what the backend needs before it can read
+# them, and starting values that apply until somebody saves the page.
 kro:
   sample:
     # Ten invented clusters with simulated controllers. Set KRO_SAMPLE=false to use only real clusters.
@@ -109,12 +107,3 @@ kro:
       password: ${KRO_ADMIN_PASSWORD:}
   # More hosts that Teams messages may be sent to, for example a relay of your own.
   webhook-hosts: ${KRO_WEBHOOK_HOSTS:}
-  prometheus:
-    # PromQL behind each chart. Override these when your gateway exports different metric names.
-    queries:
-      cpu: 100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])))
-      mem: 100 * (1 - sum(node_memory_MemAvailable_bytes) / sum(node_memory_MemTotal_bytes))
-      rps: sum(rate(nginx_ingress_controller_requests[5m]))
-      err: 100 * sum(rate(nginx_ingress_controller_requests{status=~"5.."}[5m])) / sum(rate(nginx_ingress_controller_requests[5m]))
-      p95: 1000 * histogram_quantile(0.95, sum(rate(nginx_ingress_controller_request_duration_seconds_bucket[5m])) by (le))
-      net: sum(rate(node_network_transmit_bytes_total{device!~"lo|veth.*"}[5m])) / 1e6

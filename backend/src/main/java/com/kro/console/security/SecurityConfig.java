@@ -1,5 +1,11 @@
 package com.kro.console.security;
 
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.security.oauth2.client.oidc.authentication.OidcIdTokenDecoderFactory;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtDecoderFactory;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -45,6 +51,13 @@ class SecurityConfig {
     @Bean
     PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
+    }
+
+    /** Spring keeps one token check per provider for good. A tenant or client changed on the Settings page needs a new one. */
+    @Bean
+    JwtDecoderFactory<ClientRegistration> tokenChecks() {
+        Map<String, JwtDecoder> known = new ConcurrentHashMap<>();
+        return r -> known.computeIfAbsent(r.getClientId() + " " + r.getProviderDetails().getJwkSetUri(), k -> new OidcIdTokenDecoderFactory().createDecoder(r));
     }
 
     /** Sign-in is handled by SignInService. Without this bean Spring Boot would invent a default user. */

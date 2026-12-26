@@ -23,6 +23,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -34,7 +35,6 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
 
 /** A real cluster. Objects travel as plain JSON, so every kind the API server knows works, custom resources included. */
 public final class KubernetesGateway implements ClusterGateway {
@@ -44,10 +44,10 @@ public final class KubernetesGateway implements ClusterGateway {
     private final String id;
     private final KubernetesClient client;
     private final Prometheus prometheus;
-    private final Map<String, String> queries;
+    private final Supplier<Map<String, String>> queries;
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
 
-    public KubernetesGateway(String id, KubernetesClient client, String prometheusUrl, Map<String, String> queries) {
+    public KubernetesGateway(String id, KubernetesClient client, String prometheusUrl, Supplier<Map<String, String>> queries) {
         this.id = id;
         this.client = client;
         this.prometheus = prometheusUrl == null || prometheusUrl.isBlank() ? null : new Prometheus(prometheusUrl);
@@ -223,7 +223,7 @@ public final class KubernetesGateway implements ClusterGateway {
         var container = client.pods().inNamespace(q.namespace()).withName(q.pod()).inContainer(q.container());
         if (!q.follow() || q.previous()) {
             var lines = container.usingTimestamps();
-            String text = (q.previous() ? lines.terminated().tailingLines(q.tail()) : lines.tailingLines(q.tail())).getLog();
+            String text = (q.previous() ? lines.terminated().tailingLines(q.tail()) : q.since() != null ? lines.sinceTime(q.since().truncatedTo(ChronoUnit.SECONDS).toString()).tailingLines(q.tail()) : lines.tailingLines(q.tail())).getLog();
             text.lines().forEach(line);
             done.run();
             return () -> { };
@@ -338,7 +338,7 @@ public final class KubernetesGateway implements ClusterGateway {
 
     @Override
     public List<double[]> series(String metric, Duration range, int points) {
-        String query = queries.get(metric);
+        String query = queries.get().get(metric);
         List<double[]> history = prometheus == null || query == null ? List.of()
                 : cached("series " + metric + range + points, Duration.ofSeconds(10), () -> prometheus.range(query, range, points));
         if (!history.isEmpty() || !metric.equals("cpu") && !metric.equals("mem")) {
@@ -354,14 +354,48 @@ public final class KubernetesGateway implements ClusterGateway {
         if (prometheus == null || names.isEmpty()) {
             return List.of();
         }
-        String pattern = String.join("|", names.stream().map(n -> Pattern.quote(n).replace("\\Q", "").replace("\\E", "").replace(".", "\\\\.")).toList());
-        boolean cpu = metric.equals("cpu");
-        String query = node
-                ? cpu ? "100 * sum(rate(container_cpu_usage_seconds_total{id=\"/\",node=~\"" + pattern + "\"}[5m])) / sum(kube_node_status_allocatable{resource=\"cpu\",node=~\"" + pattern + "\"})"
-                : "100 * sum(container_memory_working_set_bytes{id=\"/\",node=~\"" + pattern + "\"}) / sum(kube_node_status_allocatable{resource=\"memory\",node=~\"" + pattern + "\"})"
-                : cpu ? "1000 * sum(rate(container_cpu_usage_seconds_total{container!=\"\",namespace=\"" + ns + "\",pod=~\"" + pattern + "\"}[5m]))"
-                : "sum(container_memory_working_set_bytes{container!=\"\",namespace=\"" + ns + "\",pod=~\"" + pattern + "\"}) / 1048576";
-        return prometheus.range(query, range, points);
+        String pattern = pattern(names);
+        String query = queries.get().get((node ? "node" : "pod") + (metric.equals("cpu") ? "Cpu" : "Mem"));
+        return prometheus.range(Queries.fill(query, ns == null ? "" : ns, pattern), range, points);
+    }
+
+    @Override
+    public Traffic traffic(String ns, String workload, List<String> pods, String group, Duration range, int points) {
+        if (prometheus == null) {
+            return ClusterGateway.super.traffic(ns, workload, pods, group, range, points);
+        }
+        return cached("traffic " + ns + "/" + workload + pods + group + range + points, Duration.ofSeconds(10), () -> {
+            String names = pattern(pods);
+            Map<String, String> own = queries.get();
+            Map<String, Map<String, String>> sources = new LinkedHashMap<>();
+            if (!own.getOrDefault("appRps", "").isBlank()) {
+                sources.put("Your own queries", Map.of("rps", own.get("appRps"), "err", own.getOrDefault("appErr", ""), "p95", own.getOrDefault("appP95", "")));
+            }
+            sources.putAll(Queries.APPS);
+            java.util.function.Function<String, List<double[]>> ask = query -> query == null || query.isBlank() ? List.of() : prometheus.range(Queries.fill(query, ns, names).replace("$workload", workload).replace("$group", group), range, points);
+            Map<String, List<double[]>> series = new ConcurrentHashMap<>();
+            Map<String, List<double[]>> found = new ConcurrentHashMap<>();
+            try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+                sources.forEach((source, q) -> workers.execute(() -> found.put(source, ask.apply(q.get("rps")))));
+                List.of("netIn", "netOut", "messages", "lag").forEach(m -> workers.execute(() -> series.put(m, ask.apply(own.get(m)))));
+            }
+            String source = sources.keySet().stream().filter(s -> !found.getOrDefault(s, List.of()).isEmpty()).findFirst().orElse(null);
+            if (source != null) {
+                series.put("rps", found.get(source));
+                List.of("err", "p95").parallelStream().forEach(m -> series.put(m, ask.apply(sources.get(source).get(m))));
+            }
+            series.values().removeIf(List::isEmpty);
+            return new Traffic(true, source, Map.copyOf(series));
+        });
+    }
+
+    private static String pattern(List<String> names) {
+        return String.join("|", names.stream().map(n -> n.replace(".", "\\\\.")).toList());
+    }
+
+    @Override
+    public Answer ask(String query) {
+        return prometheus == null ? ClusterGateway.super.ask(query) : prometheus.ask(Queries.fill(query, "kube-system", ".*"));
     }
 
     // ---- alerts ----

@@ -41,7 +41,7 @@ function Currency({ now }) {
     e.preventDefault();
     setState({ busy: true });
     try {
-      await api.put('/optimize/currency', { currency: next, rate: Number(rate), budgets });
+      await api.post('/optimize/currency', { currency: next, rate: Number(rate), budgets });
       toast('ok', `Amounts are now in ${next}`, true);
       refresh();
     } catch (x) {
@@ -85,7 +85,7 @@ function Prices({ prices, pools, silent }) {
     e.preventDefault();
     setState({ busy: true });
     try {
-      await api.put('/optimize/prices', { ...numbers(v.rates), nodes: numbers(v.nodes), pools: numbers(v.pools), currency: prices.currency });
+      await api.post('/optimize/prices', { ...numbers(v.rates), nodes: numbers(v.nodes), pools: numbers(v.pools), currency: prices.currency });
       toast('ok', 'Prices saved', true);
       setState({});
       refresh();

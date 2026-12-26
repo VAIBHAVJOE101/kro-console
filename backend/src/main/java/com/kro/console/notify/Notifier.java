@@ -11,7 +11,6 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 /** Queues messages in the database and delivers them in the background, so a slow Teams or mail server never slows a page down. */
@@ -81,8 +80,7 @@ public class Notifier {
 
     private record Due(String id, String channel, String body, String to, int attempts) {}
 
-    @Scheduled(fixedDelay = 3000, initialDelay = 5000)
-    void deliverWaiting() {
+    public void deliverWaiting() {
         Instant now = Instant.now();
         List<Due> due = db.sql("select id, channel, body, recipient, attempts from notification where state = 'waiting' and next_at <= ? order by created_at limit 20").param(Timestamp.from(now))
                 .query((r, i) -> new Due(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getInt(5))).list();
@@ -116,8 +114,7 @@ public class Notifier {
                 .query((r, i) -> new Delivery(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5), r.getTimestamp(6).toInstant())).list();
     }
 
-    @Scheduled(fixedDelay = 3_600_000, initialDelay = 60_000)
-    void forgetOld() {
-        db.sql("delete from notification where state <> 'waiting' and created_at < ?").param(Timestamp.from(Instant.now().minus(Duration.ofDays(14)))).update();
+    public void forgetOld() {
+        db.sql("delete from notification where state <> 'waiting' and created_at < ?").param(Timestamp.from(Instant.now().minus(Duration.ofDays(settings.limits().messageDays())))).update();
     }
 }

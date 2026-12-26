@@ -9,10 +9,8 @@ import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -86,7 +84,7 @@ class ApiTest extends DatabaseTest {
 
     @Test
     void refusedChangesAreRecorded() throws Exception {
-        mvc.perform(as("mei", delete(DEPLOYMENT))).andExpect(status().isForbidden()).andExpect(jsonPath("$.detail", containsString("delete")));
+        mvc.perform(as("mei", post(DEPLOYMENT + "/delete"))).andExpect(status().isForbidden()).andExpect(jsonPath("$.detail", containsString("delete")));
         mvc.perform(as("mei", get("/api/audit").param("result", "Denied").param("object", "checkout-api"))).andExpect(jsonPath("$[0].event.action", is("Tried to delete deployment")));
     }
 
@@ -104,15 +102,15 @@ class ApiTest extends DatabaseTest {
         String admin = "{\"who\":\"user:mei\",\"role\":\"admin\",\"scope\":{}}";
         mvc.perform(as("mei", post("/api/access/grants")).content(admin)).andExpect(status().isForbidden());
         mvc.perform(as("tomas", post("/api/access/grants")).content(admin)).andExpect(status().isForbidden());
-        mvc.perform(as("asha", delete("/api/access/grants/sample-b1"))).andExpect(status().isConflict()); // the last admin
-        mvc.perform(as("asha", put("/api/access/roles/admin")).content("{\"name\":\"x\",\"permissions\":{},\"platform\":[]}")).andExpect(status().isConflict());
+        mvc.perform(as("asha", post("/api/access/grants/sample-b1/delete"))).andExpect(status().isConflict()); // the last admin
+        mvc.perform(as("asha", post("/api/access/roles/admin")).content("{\"name\":\"x\",\"permissions\":{},\"platform\":[]}")).andExpect(status().isConflict());
     }
 
     @Test
     void viewingAsSomeoneBorrowsOnlyTheirRights() throws Exception {
         mvc.perform(as("mei", post("/api/session/view-as")).content("{\"person\":\"asha\"}")).andExpect(status().isForbidden());
         Cookie session = mvc.perform(as("asha", post("/api/session/view-as")).content("{\"person\":\"mei\"}")).andExpect(status().isNoContent()).andReturn().getResponse().getCookie("SESSION");
-        mvc.perform(as("asha", delete(DEPLOYMENT).cookie(session))).andExpect(status().isForbidden());
+        mvc.perform(as("asha", post(DEPLOYMENT + "/delete").cookie(session))).andExpect(status().isForbidden());
         mvc.perform(as("asha", get("/api/session").cookie(session))).andExpect(jsonPath("$.person.id", is("mei"))).andExpect(jsonPath("$.real.id", is("asha")));
     }
 
@@ -121,7 +119,7 @@ class ApiTest extends DatabaseTest {
         String config = CLUSTER + "/resources/deployments/catalog/catalog-api";
         String old = mvc.perform(as("asha", get(config))).andReturn().getResponse().getContentAsString();
         mvc.perform(as("asha", post(config + "/actions/scale")).content("{\"replicas\":6}")).andExpect(status().isOk());
-        mvc.perform(as("asha", put(config)).content(old)).andExpect(status().isConflict());
+        mvc.perform(as("asha", post(config)).content(old)).andExpect(status().isConflict());
     }
 
     @Test

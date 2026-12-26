@@ -1,13 +1,21 @@
 package com.kro.console.settings;
 
 import com.kro.console.access.Person;
+import com.kro.console.kubernetes.Queries;
 import com.kro.console.optimize.Prices;
 import com.kro.console.support.Json;
 import com.kro.console.support.KroProperties;
 import com.kro.console.support.SecretBox;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -23,6 +31,13 @@ public class SettingsStore {
     public static final String NOTICES = "notices";
     public static final String REQUESTS = "requests";
     public static final String PRICES = "prices";
+    public static final String ENTRA = "entra";
+    public static final String JOBS = "jobs";
+    public static final String LIMITS = "limits";
+    public static final String SESSIONS = "sessions";
+    public static final String QUERIES = "queries";
+    public static final String CONNECTION = "connection";
+    private static final String HOST = "[A-Za-z0-9*.:-]{1,253}";
     private static final long KEEP_MILLIS = 5000;
     private final JdbcClient db;
     private final SecretBox secrets;
@@ -37,10 +52,11 @@ public class SettingsStore {
 
     private record Snapshot(long until, Map<String, String> rows) {}
 
-    /** role is what every member of the organizations gets, on one subscription or, when that is empty, everywhere. secret is encrypted. */
-    public record GitHub(boolean enabled, String clientId, String secret, List<String> organizations, String role, String subscription) {
+    /** role is what every member of the organizations gets, on one subscription or, when that is empty, everywhere. secret is encrypted. url is a GitHub Enterprise Server, or empty. */
+    public record GitHub(boolean enabled, String clientId, String secret, List<String> organizations, String role, String subscription, String url) {
         public GitHub {
             organizations = Objects.requireNonNullElse(organizations, List.of());
+            url = Objects.requireNonNullElse(url, "");
         }
     }
 
@@ -67,6 +83,32 @@ public class SettingsStore {
             who = Objects.requireNonNullElse(who, List.of());
         }
     }
+
+    /** Microsoft Entra ID. secret is encrypted. */
+    public record Entra(boolean enabled, String tenantId, String clientId, String secret) {}
+
+    /** live is stream, or poll for a proxy without WebSockets and streams. seconds is how often logs are asked for then. */
+    public record Connection(@NotNull @Pattern(regexp = "stream|poll") String live, @Min(1) @Max(30) int seconds) {}
+
+    /** when is an interval such as 30s, 2m, 6h or 1d, or five cron fields. */
+    public record Schedule(boolean on, String when) {}
+
+    /** zone is for cron fields. Jobs that are not listed keep their usual schedule. */
+    public record Schedules(String zone, Map<String, Schedule> jobs) {
+        public Schedules {
+            zone = Objects.requireNonNullElse(zone, "UTC");
+            jobs = Objects.requireNonNullElse(jobs, Map.of());
+        }
+    }
+
+    /** hours is the longest session. addressHeader holds the visitor's address behind a content delivery network, or is empty. */
+    public record Sessions(@Min(value = 1, message = "must be at least 1 hour") @Max(value = 720, message = "must be at most 720 hours") int hours, @Min(5) @Max(1440) int idleMinutes, @Min(3) @Max(50) int failures,
+                           @Min(5) @Max(1000) int addressFailures, @Min(1) @Max(1440) int lockoutMinutes, @NotNull @Pattern(regexp = "[A-Za-z0-9-]{0,60}", message = "is not a header name") String addressHeader) {}
+
+    /** Hosts that may be contacted, how long records are kept, and how careful automatic changes are. */
+    public record Limits(@NotNull @Size(max = 200) List<@NotNull @Pattern(regexp = HOST, message = "is not a host name") String> allowedServers, @NotNull @Size(max = 200) List<@NotNull @Pattern(regexp = HOST, message = "is not a host name") String> webhookHosts,
+                         @Min(1) @Max(365) int messageDays, @Min(90) @Max(3650) int changeDays, @Min(31) @Max(3650) int costDays, @Min(1) @Max(90) int tokenDays,
+                         @Min(1) @Max(168) int suggestHours, @Min(24) @Max(168) int automateHours, @Min(5) @Max(240) int watchMinutes, @Min(1) @Max(100) int atOnce, @Min(1) @Max(90) int pauseDays) {}
 
     private Map<String, String> rows() {
         Snapshot s = snapshot;
@@ -100,11 +142,64 @@ public class SettingsStore {
 
     public GitHub gitHub() {
         KroProperties.GitHub env = properties.auth().github();
-        return read(GITHUB, GitHub.class, new GitHub(env.configured(), env.clientId(), null, env.organizations(), env.defaultRole(), ""));
+        return read(GITHUB, GitHub.class, new GitHub(env.configured(), env.clientId(), null, env.organizations(), env.defaultRole(), "", ""));
     }
 
     public String gitHubSecret() {
         return gitHubFromEnvironment() ? properties.auth().github().clientSecret() : open(GITHUB, gitHub().secret);
+    }
+
+    /** Without a trailing slash. */
+    public String gitHubUrl() {
+        String own = gitHub().url;
+        return (own.isEmpty() ? properties.auth().github().url() : own).replaceAll("/+$", "");
+    }
+
+    /** True while nobody has saved Microsoft settings and the environment variables apply. */
+    public boolean entraFromEnvironment() {
+        return !rows().containsKey(ENTRA) && properties.auth().entra().configured();
+    }
+
+    public Entra entra() {
+        KroProperties.Client env = properties.auth().entra();
+        return read(ENTRA, Entra.class, new Entra(env.configured(), env.tenantId(), env.clientId(), null));
+    }
+
+    public String entraSecret() {
+        return entraFromEnvironment() ? properties.auth().entra().clientSecret() : open(ENTRA, entra().secret);
+    }
+
+    public Connection connection() {
+        return read(CONNECTION, Connection.class, new Connection("stream", 2));
+    }
+
+    public Schedules schedules() {
+        return read(JOBS, Schedules.class, new Schedules(ZoneId.systemDefault().getId(), Map.of()));
+    }
+
+    public Sessions sessions() {
+        return read(SESSIONS, Sessions.class, new Sessions((int) Math.max(1, properties.auth().sessionMax().toHours()), 30, 5, 30, 15, ""));
+    }
+
+    public Limits limits() {
+        return read(LIMITS, Limits.class, new Limits(hosts(properties.kubernetes().allowedServers()), hosts(properties.webhookHosts()), 14, 180, 400, 14, 24, 72, 15, 5, 7));
+    }
+
+    private static List<String> hosts(List<String> typed) {
+        return typed.stream().map(String::trim).filter(h -> !h.isEmpty()).toList();
+    }
+
+    /** What each chart asks when nobody has saved another query. */
+    public Map<String, String> usualQueries() {
+        Map<String, String> out = new LinkedHashMap<>(Queries.DEFAULT);
+        out.putAll(properties.prometheus().queries());
+        return out;
+    }
+
+    public Map<String, String> queries() {
+        Map<String, String> out = usualQueries();
+        read(QUERIES, Map.class, Map.of()).forEach((id, query) -> out.put(String.valueOf(id), String.valueOf(query)));
+        return out;
     }
 
     public Email email() {
@@ -149,7 +244,11 @@ public class SettingsStore {
     public void useNewestKey() {
         GitHub g = gitHub();
         if (stale(g.secret)) {
-            save(GITHUB, new GitHub(g.enabled, g.clientId, again(GITHUB, g.secret), g.organizations, g.role, g.subscription), "Key change");
+            save(GITHUB, new GitHub(g.enabled, g.clientId, again(GITHUB, g.secret), g.organizations, g.role, g.subscription, g.url), "Key change");
+        }
+        Entra m = entra();
+        if (stale(m.secret)) {
+            save(ENTRA, new Entra(m.enabled, m.tenantId, m.clientId, again(ENTRA, m.secret)), "Key change");
         }
         Email e = email();
         if (stale(e.password)) {

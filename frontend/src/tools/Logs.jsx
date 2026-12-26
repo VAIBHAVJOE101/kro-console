@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { query } from '../api/client.js';
-import { rows, useList } from '../api/hooks.js';
+import { rows, useList, useSession } from '../api/hooks.js';
 import { Button, download, Search, Select } from '../components/ui.jsx';
 import { clock, plural } from '../lib/format.js';
+import { followLogs } from '../lib/follow.js';
 import { containersOf, podsFor } from '../lib/kinds.js';
 import { filterLines, parseLine } from '../lib/logs.js';
 
@@ -34,6 +34,9 @@ export default function Logs({ tab }) {
   const out = useRef(null);
   const all = names ? names.split(',') : [];
   const chosen = all.includes(pod) ? pod : '';
+  const connection = useSession().data?.connection;
+  const live = connection?.live;
+  const seconds = connection?.seconds;
   const reading = chosen || all.slice(0, MOST_PODS).join();
 
   useEffect(() => {
@@ -42,7 +45,6 @@ export default function Logs({ tab }) {
     let first = true;
     setLines([]);
     setState('Connecting');
-    const source = new EventSource(`/api/clusters/${encodeURIComponent(cluster)}/logs/${encodeURIComponent(object.metadata.namespace)}/stream${query({ pod: reading.split(','), container, tail: reading.includes(',') ? 60 : 300, previous })}`);
     const show = setInterval(() => {
       if (!waiting.length) return;
       const batch = waiting;
@@ -54,25 +56,17 @@ export default function Logs({ tab }) {
         return next.slice(-KEEP);
       });
     }, 200);
-    source.onopen = () => setState('');
-    source.onmessage = e => {
-      const { pod: from, text } = JSON.parse(e.data);
-      waiting.push(parseLine(from, text));
-    };
-    source.addEventListener('end', () => {
-      setState('ended');
-      source.close();
+    const stop = followLogs({ live, seconds }, `/clusters/${encodeURIComponent(cluster)}/logs/${encodeURIComponent(object.metadata.namespace)}`, { pod: reading.split(','), container, tail: reading.includes(',') ? 60 : 300, previous }, {
+      opened: () => setState(''),
+      line: (from, text) => waiting.push(parseLine(from, text)),
+      ended: () => setState('ended'),
+      lost: () => setState('lost'),
     });
-    source.onerror = () => {
-      // The browser would reconnect and send every line again, so stop and say so instead.
-      setState('lost');
-      source.close();
-    };
     return () => {
       clearInterval(show);
-      source.close();
+      stop();
     };
-  }, [cluster, object.metadata.namespace, reading, container, previous]);
+  }, [cluster, object.metadata.namespace, reading, container, previous, live, seconds]);
 
   const visible = useMemo(() => filterLines(lines, level, search), [lines, level, search]);
   useEffect(() => {

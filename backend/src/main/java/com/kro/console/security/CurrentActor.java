@@ -5,6 +5,7 @@ import com.kro.console.access.AccessStore;
 import com.kro.console.access.Actor;
 import com.kro.console.access.Person;
 import com.kro.console.access.Target;
+import com.kro.console.settings.SettingsStore;
 import com.kro.console.support.ApiException;
 import com.kro.console.support.KroProperties;
 import jakarta.servlet.http.HttpServletRequest;
@@ -21,8 +22,10 @@ public class CurrentActor {
     private final AccessStore store;
     private final AccessPolicy policy;
     private final KroProperties properties;
+    private final SettingsStore settings;
 
-    public CurrentActor(AccessStore store, AccessPolicy policy, KroProperties properties) {
+    public CurrentActor(AccessStore store, AccessPolicy policy, KroProperties properties, SettingsStore settings) {
+        this.settings = settings;
         this.store = store;
         this.policy = policy;
         this.properties = properties;
@@ -34,6 +37,10 @@ public class CurrentActor {
         if (session != null && over(session.getCreationTime())) {
             session.invalidate();
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Your session has ended. Sign in again.");
+        }
+        int idle = settings.sessions().idleMinutes() * 60;
+        if (session != null && session.getMaxInactiveInterval() != idle) {
+            session.setMaxInactiveInterval(idle);
         }
         String id = request.getUserPrincipal() == null ? "" : request.getUserPrincipal().getName();
         Person real = store.person(id).filter(this::enabled).orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "Sign in to continue."));
@@ -48,7 +55,7 @@ public class CurrentActor {
     }
 
     public boolean over(long sessionStart) {
-        return Instant.ofEpochMilli(sessionStart).plus(properties.auth().sessionMax()).isBefore(Instant.now());
+        return Instant.ofEpochMilli(sessionStart).plus(Duration.ofHours(settings.sessions().hours())).isBefore(Instant.now());
     }
 
     /** The invented people stop working the moment sample data is turned off. */

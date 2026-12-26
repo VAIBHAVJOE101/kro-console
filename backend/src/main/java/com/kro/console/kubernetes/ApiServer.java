@@ -1,6 +1,7 @@
 package com.kro.console.kubernetes;
 
 import com.kro.console.cluster.K8s;
+import com.kro.console.settings.SettingsStore;
 import com.kro.console.support.ApiException;
 import com.kro.console.support.Json;
 import com.kro.console.support.KroProperties;
@@ -23,8 +24,10 @@ import org.springframework.stereotype.Component;
 @Component
 public class ApiServer {
     private final KroProperties properties;
+    private final SettingsStore settings;
 
-    public ApiServer(KroProperties properties) {
+    public ApiServer(KroProperties properties, SettingsStore settings) {
+        this.settings = settings;
         this.properties = properties;
     }
 
@@ -43,9 +46,9 @@ public class ApiServer {
         if (host == null || uri.getScheme() == null || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
             throw ApiException.badRequest("Enter the API server address as https://host:port.");
         }
-        List<String> allowed = properties.kubernetes().allowedServers();
+        List<String> allowed = settings.limits().allowedServers();
         if (!allowed.isEmpty() && allowed.stream().noneMatch(p -> matches(p.trim(), host))) {
-            throw ApiException.badRequest("The backend is not allowed to connect to " + host + ". An administrator can add it to KRO_ALLOWED_API_SERVERS.");
+            throw ApiException.badRequest("The backend is not allowed to connect to " + host + ". An administrator can allow it under Settings, System.");
         }
         boolean loopback = reachable(host);
         if (!"https".equalsIgnoreCase(uri.getScheme()) && !("http".equalsIgnoreCase(uri.getScheme()) && loopback && !properties.production())) {

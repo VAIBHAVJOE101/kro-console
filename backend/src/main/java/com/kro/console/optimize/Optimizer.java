@@ -13,6 +13,7 @@ import com.kro.console.cluster.ResourceKind;
 import com.kro.console.cluster.ResourceService;
 import com.kro.console.notify.Message;
 import com.kro.console.notify.Notifier;
+import com.kro.console.settings.SettingsStore;
 import com.kro.console.support.ApiException;
 import java.time.Duration;
 import java.time.Instant;
@@ -25,16 +26,12 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 /** Makes the changes: when a person asks, and on its own where a policy says so. Watches each change and takes it back when it does harm. */
 @Service
 public class Optimizer {
     private static final Logger LOG = LoggerFactory.getLogger(Optimizer.class);
-    private static final Duration WATCH = Duration.ofMinutes(15);
-    private static final Duration GIVE_UP = Duration.ofDays(7); // how long a workload is left alone after a change was taken back
-    private static final int AT_ONCE = 5; // workloads of one cluster that may be changing at the same time
     private static final String JOB = "optimizer";
     private static final Person SELF = new Person("system:optimizer", "KRO optimizer", "", "", "", List.of(), true, false, null);
     private static final Actor SYSTEM = new Actor(SELF, SELF, null, "Automatic policy");
@@ -45,8 +42,10 @@ public class Optimizer {
     private final AccessStore access;
     private final AccessPolicy policy;
     private final Notifier notifier;
+    private final SettingsStore settings;
 
-    public Optimizer(PolicyStore store, Analyzer analyzer, ResourceService resources, ClusterRegistry registry, AccessStore access, AccessPolicy policy, Notifier notifier) {
+    public Optimizer(PolicyStore store, Analyzer analyzer, ResourceService resources, ClusterRegistry registry, AccessStore access, AccessPolicy policy, Notifier notifier, SettingsStore settings) {
+        this.settings = settings;
         this.store = store;
         this.analyzer = analyzer;
         this.resources = resources;
@@ -91,7 +90,7 @@ public class Optimizer {
     }
 
     private Run run(Workload w, String type, Map<String, Object> before, Map<String, Object> after, double saving, String state, boolean automatic, String by, String note) {
-        return new Run(UUID.randomUUID().toString(), w.cluster(), w.ns(), w.key(), w.kind(), w.name(), type, before, after, saving, state, automatic, by, note, Instant.now(), state.equals(Run.CHECKING) ? Instant.now().plus(WATCH) : null);
+        return new Run(UUID.randomUUID().toString(), w.cluster(), w.ns(), w.key(), w.kind(), w.name(), type, before, after, saving, state, automatic, by, note, Instant.now(), state.equals(Run.CHECKING) ? Instant.now().plus(Duration.ofMinutes(settings.limits().watchMinutes())) : null);
     }
 
     /** Applies the current recommendation because a person asked for it. */
@@ -128,8 +127,11 @@ public class Optimizer {
 
     // ---- on its own ----
 
-    @Scheduled(fixedDelay = 60_000, initialDelay = 45_000)
-    void work() {
+    public void forgetOld() {
+        store.forgetOld(settings.limits().changeDays());
+    }
+
+    public void work() {
         if (!store.lease(JOB, Duration.ofMinutes(10))) {
             return;
         }
@@ -164,7 +166,6 @@ public class Optimizer {
                 LOG.warn("Could not optimize {}: {}", c.id(), e.getMessage());
             }
         }
-        store.forgetOld();
     }
 
     private static String where(String ns, String name) {
@@ -186,7 +187,7 @@ public class Optimizer {
             return;
         }
         if (harm == null) {
-            harm = K8s.tone(kind, w) == K8s.Tone.ok || K8s.desired(w) == 0 ? null : "Not all pods were ready after " + WATCH.toMinutes() + " minutes.";
+            harm = K8s.tone(kind, w) == K8s.Tone.ok || K8s.desired(w) == 0 ? null : "Not all pods were ready after " + settings.limits().watchMinutes() + " minutes.";
         }
         if (harm == null) {
             store.move(r, Run.KEPT, r.note());
@@ -311,8 +312,8 @@ public class Optimizer {
     }
 
     private void improve(ClusterStore.Cluster c, List<Policy> policies, List<String> news) {
-        List<Run> past = store.runsOf(c.id(), GIVE_UP);
-        int room = AT_ONCE - (int) past.stream().filter(r -> r.state().equals(Run.CHECKING)).count();
+        List<Run> past = store.runsOf(c.id(), Duration.ofDays(settings.limits().pauseDays()));
+        int room = settings.limits().atOnce() - (int) past.stream().filter(r -> r.state().equals(Run.CHECKING)).count();
         for (Workload w : analyzer.of(c.id()).workloads()) {
             if (room <= 0) {
                 return;
@@ -355,8 +356,8 @@ public class Optimizer {
         if (w.key().equals("statefulsets") && !rules.stateful()) {
             return "The policy leaves stateful sets alone.";
         }
-        if (w.hours() < Analyzer.HOURS_TO_AUTOMATE && w.parts().stream().noneMatch(Workload.Part::killed)) {
-            return "Measured for " + w.hours() + " of the " + Analyzer.HOURS_TO_AUTOMATE + " hours an automatic change needs.";
+        if (w.hours() < settings.limits().automateHours() && w.parts().stream().noneMatch(Workload.Part::killed)) {
+            return "Measured for " + w.hours() + " of the " + settings.limits().automateHours() + " hours an automatic change needs.";
         }
         if (!w.healthy() && w.parts().stream().noneMatch(Workload.Part::killed)) {
             return "Not all of its pods are ready.";

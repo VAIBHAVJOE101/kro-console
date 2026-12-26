@@ -1,0 +1,35 @@
+# Instead of ingress.yaml when the cluster has a Gateway. The policy below is for Envoy Gateway. Compare it with the version you run.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: kro-console
+  namespace: kro-console
+spec:
+  parentRefs:
+    - name: public # your Gateway
+      namespace: gateway-system
+  hostnames: [console.example.com] # the name people open
+  rules:
+    - matches:
+        - path: { type: PathPrefix, value: / }
+      timeouts: { request: 0s } # live logs and shells stay open
+      backendRefs:
+        - name: kro-console
+          port: 80
+---
+# A shell lives in one backend, so each person has to stay on the same one.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: kro-console
+  namespace: kro-console
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: kro-console
+  loadBalancer:
+    type: ConsistentHash
+    consistentHash:
+      type: Cookie
+      cookie: { name: KRO_BACKEND, ttl: 12h }

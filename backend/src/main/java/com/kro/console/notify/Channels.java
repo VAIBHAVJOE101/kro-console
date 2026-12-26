@@ -52,7 +52,7 @@ public class Channels {
                 throw ApiException.badRequest("Microsoft switched these webhooks off in May 2026. Create one with the Workflows app in Teams instead.");
             }
             boolean local = !properties.production() && List.of("localhost", "127.0.0.1").contains(host);
-            boolean known = Stream.concat(TEAMS_HOSTS.stream(), properties.webhookHosts().stream().map(String::trim).filter(h -> !h.isEmpty())).anyMatch(h -> h.startsWith(".") ? host.endsWith(h) : host.equals(h.toLowerCase()));
+            boolean known = Stream.concat(TEAMS_HOSTS.stream(), settings.limits().webhookHosts().stream()).anyMatch(h -> h.startsWith(".") || h.startsWith("*.") ? host.endsWith(h.replace("*", "").toLowerCase()) : host.equals(h.toLowerCase()));
             if (local || known && "https".equalsIgnoreCase(uri.getScheme()) && uri.getRawUserInfo() == null) {
                 return host;
             }

@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /** Says once a month when the clusters of a subscription cost more than its budget. */
@@ -35,7 +34,6 @@ public class BudgetWatch {
         this.db = db;
     }
 
-    @Scheduled(fixedDelay = 3_600_000, initialDelay = 120_000)
     public void look() {
         if (!notifier.wanted(Notifier.SAVINGS)) {
             return;

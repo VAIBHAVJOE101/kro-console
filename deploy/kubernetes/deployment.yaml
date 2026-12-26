@@ -1,0 +1,79 @@
+# One image has the frontend and the backend, so there is one deployment. After changing config.yaml or the secret, run: kubectl -n kro-console rollout restart deployment kro-console
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kro-console
+  namespace: kro-console
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kro-console
+  namespace: kro-console
+  labels: { app.kubernetes.io/name: kro-console }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app.kubernetes.io/name: kro-console }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: kro-console }
+    spec:
+      serviceAccountName: kro-console
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app.kubernetes.io/name: kro-console }
+      containers:
+        - name: console
+          image: kro-console # kustomization.yaml says which one
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: management, containerPort: 8081 }
+          envFrom:
+            - configMapRef: { name: kro-console } # config.yaml
+          volumeMounts:
+            - { name: settings, mountPath: /run/secrets/kro, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+          startupProbe:
+            httpGet: { path: /livez, port: http }
+            periodSeconds: 3
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /livez, port: http }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 250m, memory: 768Mi }
+            limits: { memory: 1536Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: settings
+          secret: { secretName: kro-console } # one file for each value
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: kro-console
+  namespace: kro-console
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: kro-console }

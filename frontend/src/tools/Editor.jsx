@@ -87,7 +87,7 @@ export default function Editor({ tab, close }) {
 
   const send = (o, kind, dryRun) => {
     const path = resourcePath(cluster, kind.key, object?.metadata.namespace, object?.metadata.name);
-    return object ? api.put(`${path}${dryRun ? '?dryRun=true' : ''}`, o) : api.post(`${path}${dryRun ? '?dryRun=true' : ''}`, o);
+    return object ? api.post(`${path}${dryRun ? '?dryRun=true' : ''}`, o) : api.post(`${path}${dryRun ? '?dryRun=true' : ''}`, o);
   };
   const review = async () => {
     const { object: next, kind } = check(text, kinds, object);
