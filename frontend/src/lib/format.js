@@ -17,7 +17,20 @@ export const dayAndTime = t => `${new Date(t).toLocaleDateString([], { weekday: 
 
 export const count = n => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${(n / 1e3).toFixed(1)}K` : Math.round(n).toLocaleString('en-US'));
 export const plural = (n, word, words = `${word}s`) => `${n} ${n === 1 ? word : words}`;
-export const money = n => `$${n.toLocaleString('en-US')}`;
+let currency = 'USD';
+/** The currency of prices and budgets, from the session. It is only a unit here: the backend converts amounts. */
+export const setCurrency = code => { currency = code || 'USD'; };
+const amount = (n, digits, code = currency) => {
+  try {
+    return new Intl.NumberFormat(code === 'INR' ? 'en-IN' : 'en-US', { style: 'currency', currency: code, currencyDisplay: 'narrowSymbol', minimumFractionDigits: digits, maximumFractionDigits: digits }).format(n);
+  } catch {
+    return `${n.toFixed(digits)} ${code}`;
+  }
+};
+export const money = n => amount(Math.round(n) || 0, 0);
+/** Whole amounts from ten up, cents below, so that something small does not read as free. */
+export const cost = n => (Math.abs(n) >= 10 || Math.abs(n) < 0.005 ? money(n) : amount(n, 2));
+export const symbol = (code = currency) => { try { return new Intl.NumberFormat('en-US', { style: 'currency', currency: code, currencyDisplay: 'narrowSymbol' }).formatToParts(0).find(p => p.type === 'currency').value; } catch { return code; } };
 export const mebibytes = m => (m >= 1024 ? `${(m / 1024).toFixed(1)} GiB` : `${Math.round(m)} MiB`);
 
 /** "HorizontalPodAutoscaler" becomes "Horizontal Pod Autoscaler". */

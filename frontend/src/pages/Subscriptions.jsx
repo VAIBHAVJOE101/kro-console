@@ -7,7 +7,7 @@ import { Meter, Stack } from '../components/charts.jsx';
 import { closeModal, confirm, ModalHead, openMenu, openModal, toast } from '../components/overlay.jsx';
 import { Button, Card, Empty, Failed, Kpi, Note, PageSkeleton, Select, Tile } from '../components/ui.jsx';
 import { notAllowed } from '../lib/access.js';
-import { age, money, plural, sum } from '../lib/format.js';
+import { age, money, symbol, plural, sum } from '../lib/format.js';
 import { view } from '../lib/store.js';
 import { ClusterTable } from './clusters.jsx';
 
@@ -111,7 +111,7 @@ function SubscriptionForm({ old, tenants }) {
           {!s.tenant && <label className="f">Name of the tenant<input className="in" value={s.newTenant} onChange={e => set({ newTenant: e.target.value })} required maxLength="200" /></label>}
           <label className="f">Subscription ID, optional<input className="in mono" value={s.reference} onChange={e => set({ reference: e.target.value })} maxLength="100" placeholder="From the Azure portal" spellCheck="false" /></label>
           <label className="f">Owner, optional<input className="in" value={s.owner} onChange={e => set({ owner: e.target.value })} maxLength="200" placeholder="A person or team" /></label>
-          <label className="f">Monthly budget, optional<input className="in" type="number" min="0" max="1000000000" step="1" value={s.budget} onChange={e => set({ budget: e.target.value })} /></label>
+          <label className="f">Monthly budget in {symbol()}, optional<input className="in" type="number" min="0" max="1000000000" step="1" value={s.budget} onChange={e => set({ budget: e.target.value })} /></label>
         </div>
         {state.error && <div role="alert"><Note tone="bad">{state.error}</Note></div>}
       </div>

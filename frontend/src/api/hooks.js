@@ -1,13 +1,14 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { createAccess } from '../lib/access.js';
+import { setCurrency } from '../lib/format.js';
 import { describeKind } from '../lib/kinds.js';
 import { api, query, resourcePath } from './client.js';
 
 const LIVE = 5000;
 const NONE = [];
 
-export const useSession = () => useQuery({ queryKey: ['session'], queryFn: () => api.get('/session'), retry: false, staleTime: 60_000, refetchInterval: 60_000 });
+export const useSession = () => useQuery({ queryKey: ['session'], queryFn: () => api.get('/session').then(s => { setCurrency(s.currency); return s; }), retry: false, staleTime: 60_000, refetchInterval: 60_000 });
 export const useFleet = () => useQuery({ queryKey: ['fleet'], queryFn: () => api.get('/fleet'), refetchInterval: LIVE });
 export const useAlerts = () => useQuery({ queryKey: ['alerts'], queryFn: () => api.get('/alerts'), refetchInterval: LIVE });
 

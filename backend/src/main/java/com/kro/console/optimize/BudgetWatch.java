@@ -4,6 +4,7 @@ import com.kro.console.cluster.ClusterRegistry;
 import com.kro.console.cluster.ClusterStore;
 import com.kro.console.notify.Message;
 import com.kro.console.notify.Notifier;
+import com.kro.console.settings.SettingsStore;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.YearMonth;
@@ -23,8 +24,10 @@ public class BudgetWatch {
     private final Analyzer analyzer;
     private final Notifier notifier;
     private final JdbcClient db;
+    private final SettingsStore settings;
 
-    BudgetWatch(ClusterStore store, ClusterRegistry registry, Analyzer analyzer, Notifier notifier, JdbcClient db) {
+    BudgetWatch(ClusterStore store, ClusterRegistry registry, Analyzer analyzer, Notifier notifier, JdbcClient db, SettingsStore settings) {
+        this.settings = settings;
         this.store = store;
         this.registry = registry;
         this.analyzer = analyzer;
@@ -46,8 +49,8 @@ public class BudgetWatch {
                 double forecast = all.stream().mapToDouble(a -> a.nodes() + a.storage()).sum();
                 if (forecast > s.budget() && db.sql("insert into announced_alert (id, cluster, seen_at) values (?, '', ?) on conflict do nothing").params("budget/" + s.id() + "/" + YearMonth.now(), Timestamp.from(Instant.now())).update() == 1) {
                     Map<String, String> facts = new LinkedHashMap<>();
-                    facts.put("Forecast", String.format("%,.0f a month", forecast));
-                    facts.put("Budget", String.format("%,d", s.budget()));
+                    facts.put("Forecast", String.format("%,.0f %s a month", forecast, settings.prices().currency()));
+                    facts.put("Budget", String.format("%,d %s", s.budget(), settings.prices().currency()));
                     notifier.send(Notifier.SAVINGS, new Message(s.name() + " is over its budget", "Nodes and disks at today's size cost more than the budget.", facts, "/optimize/cost"));
                 }
             } catch (RuntimeException e) { // half a sum says nothing, so it waits until every cluster answers

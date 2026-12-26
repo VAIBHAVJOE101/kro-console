@@ -104,6 +104,11 @@ final class SampleGateway implements ClusterGateway {
                 resources.put(uid(w), map(container, "resources"));
             }
         }
+        for (Map<String, Object> n : rows("nodes")) {
+            if (text(n, "metadata", "labels", "agentpool").equals("spot")) {
+                child(child(n, "metadata"), "labels").put("kubernetes.azure.com/scalesetpriority", "spot");
+            }
+        }
         for (Map<String, Object> pod : rows("pods")) {
             String owner = text(pod, SIM, "owner");
             if (resources.containsKey(owner)) {

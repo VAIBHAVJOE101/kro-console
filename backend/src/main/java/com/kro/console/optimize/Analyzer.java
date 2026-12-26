@@ -49,8 +49,8 @@ public class Analyzer {
         this.settings = settings;
     }
 
-    /** Nodes of one pool. enough is how many would carry today's requests, enoughAfter with every recommendation applied. */
-    public record Pool(String name, String type, int nodes, int enough, int enoughAfter, double nodeCost) {}
+    /** Nodes of one pool. priced names where the price comes from, see Prices. enough is how many would carry today's requests, enoughAfter with every recommendation applied. */
+    public record Pool(String name, String type, int nodes, int enough, int enoughAfter, double nodeCost, boolean spot, String priced) {}
 
     /** Something that costs money and that nothing uses. */
     public record Unused(String cluster, String key, String kind, String ns, String name, String why, double cost) {}
@@ -101,26 +101,31 @@ public class Analyzer {
         double estimate = 0;
         double bill = 0;
         Map<String, Double> nodeCost = new HashMap<>();
+        Map<String, Double> rates = new HashMap<>(); // turns the estimate for a pod into its share of the real price of its node, per month
         for (Map<String, Object> n : nodes) {
             double size = prices.of(room(n, "cpu"), room(n, "memory"), room(n, "nvidia.com/gpu"));
-            double price = prices.nodes().getOrDefault(instanceType(n), size);
+            double price = prices.node(cluster, FleetService.pool(n), instanceType(n), spot(n), size);
             estimate += size;
             bill += price;
             nodeCost.put(name(n), price * Prices.HOURS);
+            rates.put(name(n), Prices.HOURS * (size > 0 ? price / size : 1));
         }
         double month = Prices.HOURS * (estimate > 0 ? bill / estimate : 1);
 
         Map<String, List<Map<String, Object>>> podsOf = new HashMap<>();
-        double[] reserved = new double[3];
+        Map<String, Double> rateOf = new HashMap<>();
+        double reserved = 0;
+        double used = 0;
         for (Map<String, Object> p : pods) {
             podsOf.computeIfAbsent(namespace(p) + "/" + owner(p), k -> new ArrayList<>()).add(p);
-            add(reserved, requests(p), 1);
+            double rate = rates.getOrDefault(text(p, "spec", "nodeName"), month);
+            rateOf.put(namespace(p) + "/" + name(p), rate);
+            double[] r = requests(p);
+            reserved += prices.of(r[0], r[1], r[2]) * rate;
+            used += prices.of(0, 0, r[2]) * rate;
         }
-        double cpuUsed = 0;
-        double memoryUsed = 0;
-        for (ClusterGateway.Usage u : g.podUsage().values()) {
-            cpuUsed += u.cpu();
-            memoryUsed += u.mem();
+        for (Map.Entry<String, ClusterGateway.Usage> u : g.podUsage().entrySet()) {
+            used += prices.of(u.getValue().cpu(), u.getValue().mem(), 0) * rateOf.getOrDefault(u.getKey(), month);
         }
 
         Map<String, UsageStore.Peak> peaks = usage.peaks(cluster);
@@ -130,17 +135,25 @@ public class Analyzer {
             for (Map<String, Object> w : list(g, key)) {
                 String kind = text(w, "kind");
                 Rules r = rules(rules, cluster, namespace(w), kind, name(w));
-                workloads.add(workload(cluster, key, w, podsOf.getOrDefault(namespace(w) + "/" + kind + "/" + name(w), List.of()), peaks, scalers.getOrDefault(namespace(w) + "/" + kind + "/" + name(w), Scaler.NONE), r, prices, month));
+                List<Map<String, Object>> own = podsOf.getOrDefault(namespace(w) + "/" + kind + "/" + name(w), List.of());
+                double rate = own.stream().mapToDouble(p -> rateOf.get(namespace(p) + "/" + name(p))).average().orElse(month);
+                workloads.add(workload(cluster, key, w, own, peaks, scalers.getOrDefault(namespace(w) + "/" + kind + "/" + name(w), Scaler.NONE), r, prices, rate));
             }
         }
         List<Unused> unused = unused(cluster, g, pods, prices);
         double storage = list(g, "persistentvolumeclaims").stream().mapToDouble(c -> storage(c, prices)).sum();
-        return new Analysis(cluster, Instant.now(), bill * Prices.HOURS, prices.of(reserved[0], reserved[1], reserved[2]) * month, prices.of(cpuUsed, memoryUsed, reserved[2]) * month, storage,
-                pools(nodes, pods, workloads, nodeCost), workloads, unused, nodes.stream().map(Analyzer::instanceType).filter(t -> !t.isEmpty()).distinct().sorted().toList());
+        return new Analysis(cluster, Instant.now(), bill * Prices.HOURS, reserved, used, storage,
+                pools(cluster, prices, nodes, pods, workloads, nodeCost), workloads, unused, nodes.stream().map(Analyzer::instanceType).filter(t -> !t.isEmpty()).distinct().sorted().toList());
     }
 
     static String instanceType(Map<String, Object> node) {
         return text(node, "metadata", "labels", "node.kubernetes.io/instance-type");
+    }
+
+    /** Clouds and Karpenter each mark cheap nodes that may be taken away in their own way. */
+    static boolean spot(Map<String, Object> node) {
+        return "spot".equals(text(node, "metadata", "labels", "kubernetes.azure.com/scalesetpriority")) || "spot".equals(text(node, "metadata", "labels", "karpenter.sh/capacity-type"))
+                || "SPOT".equals(text(node, "metadata", "labels", "eks.amazonaws.com/capacityType")) || "true".equals(text(node, "metadata", "labels", "cloud.google.com/gke-spot"));
     }
 
     /** What a node can give to pods, in millicores, MiB or cards. */
@@ -323,7 +336,7 @@ public class Analyzer {
 
     // ---- nodes ----
 
-    private static List<Pool> pools(List<Map<String, Object>> nodes, List<Map<String, Object>> pods, List<Workload> workloads, Map<String, Double> nodeCost) {
+    private static List<Pool> pools(String cluster, Prices prices, List<Map<String, Object>> nodes, List<Map<String, Object>> pods, List<Workload> workloads, Map<String, Double> nodeCost) {
         Map<String, double[]> smaller = new HashMap<>(); // what one pod of a workload would free
         for (Workload w : workloads) {
             if (w.proposesSize()) {
@@ -359,7 +372,7 @@ public class Analyzer {
             boolean system = members.stream().anyMatch(n -> "system".equals(text(n, "metadata", "labels", "kubernetes.azure.com/mode")));
             int least = Math.min(members.size(), system ? 3 : 2);
             out.add(new Pool(pool, String.join(", ", members.stream().map(Analyzer::instanceType).distinct().sorted().toList()), members.size(), enough(now, room, everywhere, least, members.size()),
-                    enough(after, room, everywhere, least, members.size()), names.stream().mapToDouble(nodeCost::get).average().orElse(0)));
+                    enough(after, room, everywhere, least, members.size()), names.stream().mapToDouble(nodeCost::get).average().orElse(0), members.stream().anyMatch(Analyzer::spot), prices.source(cluster, pool, instanceType(members.getFirst()))));
         });
         return out;
     }

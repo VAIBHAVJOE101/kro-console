@@ -156,7 +156,15 @@ Automatic changes are careful by design:
 
 **Smaller requests alone do not lower the bill.** They free room, and money is saved once there are fewer nodes. So let the cluster autoscaler shrink the pool, or lower its minimum. The console never removes nodes, disks or load balancers.
 
-**Prices** start as public list prices. Enter what you pay under Costs, Prices. Costs are estimates, without discounts, network traffic or other cloud services.
+**Prices and currency** are under Settings, Costs. Prices start as public list prices in US dollars. A node costs, in this order:
+
+1. the price of its node pool, exactly as entered
+2. the price of its node type, less the discount
+3. an estimate from its CPU, memory and GPUs, less the discount
+
+There is one discount for regular nodes, such as reservations, and one for spot nodes. Spot pools are recognized on AKS, EKS, GKE and Karpenter. Workloads cost their share of the nodes they run on.
+
+Changing the currency asks for an exchange rate and converts prices, recorded costs and, if you want, budgets once. The console does not look up rates. Costs are estimates, without network traffic or other cloud services.
 
 ## Going to production
 

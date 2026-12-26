@@ -149,7 +149,7 @@ Everything is under `/api` and needs a session, except `/api/auth`. Changes need
 | `GET, POST /requests`, `POST /requests/{id}/{approve\|deny}`, `DELETE /requests/{id}` | Access requests |
 | `GET /optimize?cluster=` | Costs, recommendations and unused objects |
 | `POST /optimize/apply`, `GET /optimize/changes`, `POST /optimize/changes/{id}/undo` | Apply recommendations, see and undo changes |
-| `GET, POST /optimize/policies`, `PUT, DELETE /optimize/policies/{id}`, `PUT /optimize/prices` | Policies and prices |
+| `GET, POST /optimize/policies`, `PUT, DELETE /optimize/policies/{id}`, `GET, PUT /optimize/prices`, `PUT /optimize/currency` | Policies, prices and currency |
 | `GET /search`, `/alerts`, `/audit`, `/access`, `/onboarding` | The other pages |
 
 `{kind}` is the plural name, such as `pods`, and `plural.group` for custom resources, such as `certificates.cert-manager.io`.

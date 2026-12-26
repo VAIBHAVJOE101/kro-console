@@ -41,6 +41,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -70,9 +72,11 @@ class OptimizeController {
     private final AccessPolicy policy;
     private final Guard guard;
     private final AuditLog audit;
+    private final TransactionTemplate transaction;
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
 
-    OptimizeController(Analyzer analyzer, Optimizer optimizer, PolicyStore store, UsageStore usage, SettingsStore settings, ClusterRegistry registry, ClusterStore clusters, AccessPolicy policy, Guard guard, AuditLog audit) {
+    OptimizeController(Analyzer analyzer, Optimizer optimizer, PolicyStore store, UsageStore usage, SettingsStore settings, ClusterRegistry registry, ClusterStore clusters, AccessPolicy policy, Guard guard, AuditLog audit, PlatformTransactionManager transactions) {
+        this.transaction = new TransactionTemplate(transactions);
         this.analyzer = analyzer;
         this.optimizer = optimizer;
         this.store = store;
@@ -99,9 +103,9 @@ class OptimizeController {
 
     record Budget(String subscription, String name, double forecast, int budget) {}
 
-    record Overview(List<ClusterCost> clusters, List<Row> rows, int more, List<NamespaceCost> namespaces, List<Analyzer.Unused> unused, List<UsageStore.Day> days, List<Budget> budgets, double saved, Prices prices, List<String> instanceTypes) {}
+    record Overview(List<ClusterCost> clusters, List<Row> rows, int more, List<NamespaceCost> namespaces, List<Analyzer.Unused> unused, List<UsageStore.Day> days, List<Budget> budgets, double saved) {}
 
-    private record Part(ClusterStore.Cluster cluster, ClusterCost cost, List<Row> rows, List<NamespaceCost> namespaces, List<Analyzer.Unused> unused, List<String> instanceTypes) {}
+    private record Part(ClusterStore.Cluster cluster, ClusterCost cost, List<Row> rows, List<NamespaceCost> namespaces, List<Analyzer.Unused> unused) {}
 
     @GetMapping
     Overview overview(Actor a, @RequestParam(defaultValue = "") String cluster) {
@@ -118,11 +122,11 @@ class OptimizeController {
         audit.appendRead(AuditEvent.by(a).read("Viewed costs").on(cluster, "", "", "").build());
         return new Overview(parts.stream().map(Part::cost).toList(), rows.stream().limit(ROWS).toList(), Math.max(0, rows.size() - ROWS), parts.stream().flatMap(p -> p.namespaces.stream()).sorted(Comparator.comparingDouble(n -> -n.cost)).toList(),
                 parts.stream().flatMap(p -> p.unused.stream()).sorted(Comparator.comparingDouble(u -> -u.cost())).limit(ROWS).toList(), usage.days(30).stream().filter(d -> wholeBill.contains(d.cluster())).toList(),
-                budgets(parts), Optimizer.saved(runs.stream().filter(r -> cluster.isEmpty() || r.cluster().equals(cluster)).toList()), settings.prices(), parts.stream().flatMap(p -> p.instanceTypes.stream()).distinct().sorted().toList());
+                budgets(parts), Optimizer.saved(runs.stream().filter(r -> cluster.isEmpty() || r.cluster().equals(cluster)).toList()));
     }
 
     private static Part silent(ClusterStore.Cluster c) {
-        return new Part(c, new ClusterCost(c.id(), "This cluster does not answer right now.", null, null, null, 0, List.of(), 0, 0, 0, 0, 0, 0), List.of(), List.of(), List.of(), List.of());
+        return new Part(c, new ClusterCost(c.id(), "This cluster does not answer right now.", null, null, null, 0, List.of(), 0, 0, 0, 0, 0, 0), List.of(), List.of(), List.of());
     }
 
     private Part part(Actor a, ClusterStore.Cluster c, List<Policy> policies, List<Run> runs) {
@@ -160,7 +164,7 @@ class OptimizeController {
             ResourceKind k = g.builtIn(u.key());
             return policy.can(a.person(), "view", k.permissionGroup(), target(c, u.ns(), u.kind(), u.name()));
         }).toList();
-        return new Part(c, cost, rows, List.copyOf(namespaces.values()), unused, all ? x.instanceTypes() : List.of());
+        return new Part(c, cost, rows, List.copyOf(namespaces.values()), unused);
     }
 
     private static Target target(ClusterStore.Cluster c, String ns, String kind, String name) {
@@ -331,18 +335,77 @@ class OptimizeController {
 
     // ---- prices ----
 
+    /** hourly is what one node of the pool costs now. priced says where that comes from: pool, type or size. */
+    record PoolPrice(String cluster, String name, String type, boolean spot, int nodes, double hourly, String priced) {}
+
+    record PriceView(Prices prices, List<PoolPrice> pools, List<String> silent) {}
+
+    @GetMapping("/prices")
+    PriceView prices(Actor a) {
+        guard.platform(a, "settings", Target.PLATFORM, "see the prices");
+        List<String> silent = java.util.Collections.synchronizedList(new ArrayList<>());
+        List<PoolPrice> pools = registry.clusters().stream().filter(c -> policy.sees(a.person(), c)).map(c -> CompletableFuture.supplyAsync(() -> analyzer.of(c.id()).pools().stream()
+                .map(p -> new PoolPrice(c.id(), p.name(), p.type(), p.spot(), p.nodes(), p.nodeCost() / Prices.HOURS, p.priced())).toList(), workers).completeOnTimeout(null, 15, TimeUnit.SECONDS).exceptionally(e -> null).thenApply(p -> {
+                    if (p == null) {
+                        silent.add(c.id());
+                    }
+                    return p == null ? List.<PoolPrice>of() : p;
+                })).toList().stream().flatMap(f -> f.join().stream()).toList();
+        return new PriceView(settings.prices(), pools, silent);
+    }
+
     @PutMapping("/prices")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    void prices(Actor a, @RequestBody Prices body) {
+    synchronized void prices(Actor a, @RequestBody Prices body) {
         guard.platform(a, "settings", Target.PLATFORM, "change prices");
         List<Double> all = new ArrayList<>(List.of(body.cpu(), body.memory(), body.gpu(), body.storage(), body.balancer()));
-        all.addAll(body.nodes().values());
-        if (all.stream().anyMatch(p -> p == null || !(p >= 0 && p <= 1_000_000)) || body.nodes().size() > 500 || body.nodes().keySet().stream().anyMatch(k -> k.length() > 200)) {
-            throw ApiException.badRequest("Prices must be numbers from 0 to 1,000,000.");
+        for (Map<String, Double> m : List.of(body.nodes(), body.pools())) {
+            all.addAll(m.values());
+            if (m.size() > 2000 || m.keySet().stream().anyMatch(k -> k.length() > 500)) {
+                throw ApiException.badRequest("There are too many prices.");
+            }
+        }
+        if (all.stream().anyMatch(p -> p == null || !(p >= 0 && p <= 1e9))) {
+            throw ApiException.badRequest("Prices must be numbers from 0 to 1,000,000,000.");
+        }
+        if (!(body.discount() >= 0 && body.discount() <= 100 && body.spotDiscount() >= 0 && body.spotDiscount() <= 100)) {
+            throw ApiException.badRequest("Discounts must be from 0 to 100 percent.");
         }
         Prices old = settings.prices();
+        if (!body.currency().equals(old.currency())) {
+            throw ApiException.conflict("The currency changed in the meantime. Reload the page and enter the prices in " + old.currency() + ".");
+        }
         settings.save(SettingsStore.PRICES, body, a.person().name());
+        changed(a, "Changed prices", old, body);
+    }
+
+    record CurrencyBody(@NotBlank String currency, @NotNull Double rate, boolean budgets) {}
+
+    /** rate is what one unit of the old currency is worth in the new one. Prices and recorded amounts are converted with it. */
+    @PutMapping("/currency")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    synchronized void currency(Actor a, @Valid @RequestBody CurrencyBody body) {
+        guard.platform(a, "settings", Target.PLATFORM, "change the currency");
+        Prices old = settings.prices();
+        if (java.util.Currency.getAvailableCurrencies().stream().noneMatch(c -> c.getCurrencyCode().equals(body.currency))) {
+            throw ApiException.badRequest("Choose a currency by its three letters, such as INR.");
+        }
+        if (!(body.rate > 0 && body.rate <= 1_000_000)) {
+            throw ApiException.badRequest("Enter an exchange rate above 0.");
+        }
+        if (body.currency.equals(old.currency())) {
+            throw ApiException.conflict("Amounts are already in " + old.currency() + ".");
+        }
+        Prices next = old.in(body.currency, body.rate);
+        transaction.executeWithoutResult(t -> {
+            usage.convert(body.rate, body.budgets);
+            settings.save(SettingsStore.PRICES, next, a.person().name());
+        });
+        changed(a, "Changed the currency from " + old.currency() + " to " + next.currency(), old, next);
+    }
+
+    private void changed(Actor a, String text, Prices old, Prices next) {
         analyzer.forget();
-        audit.append(AuditEvent.by(a).access("Changed prices").diff(Json.yaml(Json.readMap(Json.write(old))), Json.yaml(Json.readMap(Json.write(body)))).build());
+        audit.append(AuditEvent.by(a).access(text).diff(Json.yaml(Json.readMap(Json.write(old))), Json.yaml(Json.readMap(Json.write(next)))).build());
     }
 }

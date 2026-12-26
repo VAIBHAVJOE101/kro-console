@@ -74,6 +74,17 @@ public class UsageStore {
                 .query((r, i) -> new Day(r.getString(1), r.getDate(2).toLocalDate(), r.getDouble(3), r.getDouble(4), r.getDouble(5))).list();
     }
 
+    /** Turns every amount already recorded into another currency. */
+    public void convert(double rate, boolean budgets) {
+        db.sql("update cost_day set nodes = nodes * ?, reserved = reserved * ?, used = used * ?").params(rate, rate, rate).update();
+        db.sql("update optimization_run set saving = saving * ?").param(rate).update();
+        if (budgets) {
+            for (String column : List.of("budget", "spend")) {
+                db.sql("update subscription set " + column + " = cast(least(round(" + column + " * cast(? as double precision)), 2000000000) as integer) where " + column + " is not null").param(rate).update();
+            }
+        }
+    }
+
     void forgetOld() {
         db.sql("delete from workload_usage where hour_at < ?").param(Timestamp.from(Instant.now().minus(WINDOW).minus(Duration.ofDays(1)))).update();
         db.sql("delete from cost_day where day_on < ?").param(Date.valueOf(LocalDate.now().minusDays(400))).update();

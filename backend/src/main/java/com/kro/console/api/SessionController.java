@@ -86,7 +86,7 @@ class SessionController {
 
     record Group(String id, String name, List<String> verbs) {}
 
-    record Session(Person person, Person real, boolean viewingAs, boolean mayViewAs, List<Grant> grants, List<Role> roles, List<Group> groups, List<Person> people, boolean sampleData, boolean mayRequest) {}
+    record Session(Person person, Person real, boolean viewingAs, boolean mayViewAs, List<Grant> grants, List<Role> roles, List<Group> groups, List<Person> people, boolean sampleData, boolean mayRequest, String currency) {}
 
     /** Includes the person's grants and roles, so the page can explain disabled buttons. The server checks again on every call. */
     @GetMapping("/session")
@@ -96,7 +96,7 @@ class SessionController {
         List<Role> roles = store.roles().stream().filter(r -> grants.stream().anyMatch(g -> g.role().equals(r.id()))).toList();
         List<Group> groups = Role.GROUPS.entrySet().stream().map(e -> new Group(e.getKey(), Role.GROUP_NAMES.get(e.getKey()), e.getValue())).toList();
         List<Person> people = mayViewAs ? store.people().stream().filter(p -> !p.service() && !p.id().equals(a.real().id())).toList() : List.of();
-        return new Session(a.person(), a.real(), a.viewingAs(), mayViewAs, grants, roles, groups, people, properties.sample().enabled(), !a.viewingAs() && settings.mayRequest(a.person()));
+        return new Session(a.person(), a.real(), a.viewingAs(), mayViewAs, grants, roles, groups, people, properties.sample().enabled(), !a.viewingAs() && settings.mayRequest(a.person()), settings.prices().currency());
     }
 
     record ViewAs(@NotBlank String person) {}

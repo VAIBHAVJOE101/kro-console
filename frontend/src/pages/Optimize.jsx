@@ -7,7 +7,7 @@ import { Bars, LineChart, Stack } from '../components/charts.jsx';
 import { closeModal, confirm, ModalHead, openModal, toast } from '../components/overlay.jsx';
 import { Button, Card, Empty, Facts, Failed, Kpi, Note, PageSkeleton, rowClick, Select, Status, Table, Tabs } from '../components/ui.jsx';
 import { notAllowed, whyNot } from '../lib/access.js';
-import { age, mebibytes, plural, stamp, sum } from '../lib/format.js';
+import { age, cost, mebibytes, plural, stamp, sum } from '../lib/format.js';
 import { objectPath } from '../lib/kinds.js';
 import { denyPolicy, MODES, openPolicy, rulesText, scopeOf, START, usePolicies, WORK_HOURS } from './policy.jsx';
 
@@ -15,12 +15,6 @@ const TABS = [['savings', 'Savings', 'wallet'], ['cost', 'Costs', 'chart'], ['po
 const LAYERS = [['Used', 'var(--s1)'], ['Reserved, not used', 'var(--s2)'], ['Free on nodes', 'var(--idle)']];
 const SHOWN = 25;
 
-/** Whole amounts from ten up, cents below, so that a small workload does not read as free. */
-export const cost = n => {
-  const a = Math.abs(n);
-  const text = a >= 10 || a < 0.005 ? Math.round(a).toLocaleString('en-US') : a.toFixed(2);
-  return `${n < 0 && text !== '0' ? '-' : ''}$${text}`;
-};
 export const cpu = m => (m >= 1000 ? plural(+(m / 1000).toFixed(2), 'core') : `${Math.round(m)}m`);
 const idOf = w => `${w.cluster}/${w.key}/${w.ns}/${w.name}`;
 const item = w => ({ cluster: w.cluster, key: w.key, ns: w.ns, name: w.name });
@@ -258,12 +252,13 @@ export function trend(days) {
 }
 
 function Costs({ d }) {
+  const navigate = useNavigate();
   const access = useAccess();
   const t = totals(d);
   const points = trend(d.days);
   const known = d.clusters.filter(c => c.bill != null).toSorted((a, b) => b.bill - a.bill);
   const top = Math.max(1, ...d.namespaces.map(n => n.cost));
-  const prices = <Button className="sm" icon="edit" deny={access.platform('settings') ? undefined : notAllowed('settings')} onClick={() => openModal(<PricesDialog prices={d.prices} types={d.instanceTypes} />, { size: 'w', label: 'Prices' })}>Prices</Button>;
+  const prices = <Button className="sm" icon="edit" deny={access.platform('settings') ? undefined : notAllowed('settings')} onClick={() => navigate('/settings/costs')}>Prices</Button>;
   return (
     <>
       <div className="grid g21" style={{ marginBottom: '1.125rem' }}>
@@ -292,41 +287,8 @@ function Costs({ d }) {
           {d.namespaces.length ? <div className="nsb"><Bars rows={d.namespaces.slice(0, 16).map(n => ({ key: `${n.cluster}/${n.ns}`, label: n.ns, sub: n.cluster, value: cost(n.cost), percent: (n.cost / top) * 100 }))} /></div> : <Empty title="Nothing to show">No workloads you may see.</Empty>}
         </Card>
       </div>
-      <p className="dim3" style={{ marginTop: '1rem' }}>Estimated from prices, not from an invoice. Discounts, network traffic and other cloud services are not included.</p>
+      <p className="dim3" style={{ marginTop: '1rem' }}>Estimated from prices, not from an invoice. Network traffic and other cloud services are not included.</p>
     </>
-  );
-}
-
-const RATES = [['cpu', 'CPU core, per hour'], ['memory', 'Memory GiB, per hour'], ['gpu', 'GPU, per hour'], ['storage', 'Disk GiB, per month'], ['balancer', 'Load balancer, per month']];
-function PricesDialog({ prices, types }) {
-  const refresh = useRefresh();
-  const names = [...new Set([...types, ...Object.keys(prices.nodes)])].toSorted();
-  const [v, setV] = useState(() => Object.fromEntries([...RATES.map(([k]) => [k, prices[k]]), ...names.map(n => [`node:${n}`, prices.nodes[n] ?? ''])]));
-  const [state, setState] = useState({});
-  const field = (key, label, required) => <label className="f" key={key}>{label}<input className="in" type="number" min="0" max="1000000" step="any" required={required} value={v[key]} onChange={e => setV({ ...v, [key]: e.target.value })} placeholder={required ? undefined : 'From its size'} /></label>;
-  const save = async e => {
-    e.preventDefault();
-    setState({ busy: true });
-    try {
-      await api.put('/optimize/prices', { ...Object.fromEntries(RATES.map(([k]) => [k, Number(v[k])])), nodes: Object.fromEntries(names.filter(n => v[`node:${n}`] !== '').map(n => [n, Number(v[`node:${n}`])])) });
-      closeModal();
-      toast('ok', 'Prices saved', true);
-      refresh();
-    } catch (x) {
-      setState({ error: x.message });
-    }
-  };
-  return (
-    <form onSubmit={save} style={{ display: 'contents' }}>
-      <ModalHead title="Prices" sub="They start as public list prices. Enter what you pay, in the currency of your budgets." />
-      <div className="mb">
-        {names.length > 0 && <><h3 className="ph3">Nodes, per hour</h3><div className="grid g3" style={{ gap: '0 1rem' }}>{names.map(n => field(`node:${n}`, n))}</div></>}
-        <h3 className="ph3">Everything else</h3>
-        <div className="grid g3" style={{ gap: '0 1rem' }}>{RATES.map(([k, label]) => field(k, label, true))}</div>
-        {state.error && <div role="alert"><Note tone="bad">{state.error}</Note></div>}
-      </div>
-      <div className="mf"><Button onClick={closeModal}>Cancel</Button><button type="submit" className="btn pri" disabled={state.busy}>Save</button></div>
-    </form>
   );
 }
 

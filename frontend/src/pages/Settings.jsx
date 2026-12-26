@@ -7,8 +7,9 @@ import { Icon } from '../components/Icon.jsx';
 import { toast } from '../components/overlay.jsx';
 import { Button, Card, copyText, Facts, Failed, Note, PageSkeleton, Select, Status, Table, Tabs } from '../components/ui.jsx';
 import { age } from '../lib/format.js';
+import { Costs } from './prices.jsx';
 
-const TABS = [['signin', 'Sign-in', 'user'], ['notifications', 'Notifications', 'bell'], ['requests', 'Access requests', 'key']];
+const TABS = [['signin', 'Sign-in', 'user'], ['notifications', 'Notifications', 'bell'], ['requests', 'Access requests', 'key'], ['costs', 'Costs', 'wallet']];
 
 export function Settings({ tab }) {
   const navigate = useNavigate();
@@ -16,10 +17,10 @@ export function Settings({ tab }) {
   const settings = useQuery({ queryKey: ['settings'], queryFn: () => api.get('/settings'), refetchInterval: shown === 'notifications' ? 5000 : false });
   if (settings.error && !settings.data) return <Failed error={settings.error} retry={settings.refetch} />;
   if (!settings.data) return <PageSkeleton />;
-  const View = { signin: SignIn, notifications: Notifications, requests: Requests }[shown];
+  const View = { signin: SignIn, notifications: Notifications, requests: Requests, costs: Costs }[shown];
   return (
     <div className="page set">
-      <div className="head" style={{ marginBottom: '.5rem' }}><div><h1>Settings</h1><p>Who can sign in, where messages go, and who may ask for access. Changes apply at once and are recorded in the audit log.</p></div></div>
+      <div className="head" style={{ marginBottom: '.5rem' }}><div><h1>Settings</h1><p>Who can sign in, where messages go, who may ask for access, and what things cost. Changes apply at once and are recorded in the audit log.</p></div></div>
       <Tabs value={shown} onChange={v => navigate(`/settings/${v}`)} tabs={TABS} />
       {!settings.data.canStoreSecrets && <div style={{ marginBottom: '1rem' }}><Note tone="warn">Secrets cannot be stored yet. Set <span className="mono">KRO_ENCRYPTION_KEY</span> on the backend and restart it.</Note></div>}
       <View {...settings.data} />

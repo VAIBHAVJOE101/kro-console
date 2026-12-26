@@ -1,6 +1,7 @@
 package com.kro.console;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -218,6 +219,55 @@ class OptimizeTest extends DatabaseTest {
         mvc.perform(as("asha", put("/api/optimize/prices")).content(body)).andExpect(status().isNoContent());
         assertThat(analyzer.of(DEV).nodes()).isGreaterThan(before);
         db.sql("delete from app_setting where id = 'prices'").update();
+    }
+
+    @Test
+    void poolsHaveTheirOwnPrices() throws Exception {
+        String base = "{\"cpu\":0.05,\"memory\":0.006,\"gpu\":1,\"storage\":0.1,\"balancer\":20,\"nodes\":{\"Standard_D8as_v5\":2,\"Standard_D8s_v5\":3},\"pools\":{\"" + PROD + "/general\":1.25},\"discount\":10,\"spotDiscount\":75}";
+        try {
+            mvc.perform(as("tomas", get("/api/optimize/prices"))).andExpect(status().isForbidden());
+            mvc.perform(as("asha", put("/api/optimize/prices")).content(base.replace("75}", "101}"))).andExpect(status().isBadRequest());
+            mvc.perform(as("asha", put("/api/optimize/prices")).content(base)).andExpect(status().isNoContent());
+            Map<String, Analyzer.Pool> prod = pools(PROD);
+            assertThat(prod.get("general").nodeCost()).isCloseTo(1.25 * 730, within(.01)); // its own price, no discount
+            assertThat(prod.get("general").priced()).isEqualTo("pool");
+            assertThat(prod.get("spot").spot()).isTrue();
+            assertThat(prod.get("spot").nodeCost()).isCloseTo(2 * .25 * 730, within(.01));
+            assertThat(prod.get("system").priced()).isEqualTo("size");
+            assertThat(pools(DEV).get("general").nodeCost()).isCloseTo(3 * .9 * 730, within(.01));
+            Analyzer.Analysis a = analyzer.of(PROD);
+            assertThat(a.reserved()).isLessThan(a.nodes());
+            mvc.perform(as("asha", get("/api/optimize/prices"))).andExpect(status().isOk()).andExpect(jsonPath("$.pools[?(@.priced == 'pool')].name", hasItem("general")));
+        } finally {
+            db.sql("delete from app_setting where id = 'prices'").update();
+            analyzer.forget();
+        }
+    }
+
+    private Map<String, Analyzer.Pool> pools(String cluster) {
+        return analyzer.of(cluster).pools().stream().collect(java.util.stream.Collectors.toMap(Analyzer.Pool::name, p -> p));
+    }
+
+    @Test
+    void changingTheCurrencyConvertsAmounts() throws Exception {
+        double bill = analyzer.of(DEV).nodes();
+        double day = db.sql("select sum(nodes) from cost_day where cluster = 'aks-retail-dev' and day_on < current_date").query(Double.class).single();
+        int budget = db.sql("select budget from subscription where id = 'retail-prod'").query(Integer.class).single();
+        try {
+            mvc.perform(as("tomas", put("/api/optimize/currency")).content("{\"currency\":\"INR\",\"rate\":80,\"budgets\":true}")).andExpect(status().isForbidden());
+            mvc.perform(as("asha", put("/api/optimize/currency")).content("{\"currency\":\"XYZ\",\"rate\":80,\"budgets\":true}")).andExpect(status().isBadRequest());
+            mvc.perform(as("asha", put("/api/optimize/currency")).content("{\"currency\":\"INR\",\"rate\":0,\"budgets\":true}")).andExpect(status().isBadRequest());
+            mvc.perform(as("asha", put("/api/optimize/currency")).content("{\"currency\":\"INR\",\"rate\":80,\"budgets\":true}")).andExpect(status().isNoContent());
+            assertThat(analyzer.of(DEV).nodes()).isCloseTo(bill * 80, within(bill * .01));
+            assertThat(db.sql("select sum(nodes) from cost_day where cluster = 'aks-retail-dev' and day_on < current_date").query(Double.class).single()).isCloseTo(day * 80, within(day * .01));
+            assertThat(db.sql("select budget from subscription where id = 'retail-prod'").query(Integer.class).single()).isEqualTo(budget * 80);
+            mvc.perform(as("tomas", get("/api/session"))).andExpect(jsonPath("$.currency", is("INR")));
+            mvc.perform(as("asha", put("/api/optimize/currency")).content("{\"currency\":\"INR\",\"rate\":80,\"budgets\":true}")).andExpect(status().isConflict()); // not twice
+            mvc.perform(as("asha", put("/api/optimize/prices")).content("{\"cpu\":0.05,\"memory\":0.006,\"gpu\":1,\"storage\":0.1,\"balancer\":20,\"currency\":\"USD\"}")).andExpect(status().isConflict());
+        } finally {
+            mvc.perform(as("asha", put("/api/optimize/currency")).content("{\"currency\":\"USD\",\"rate\":0.0125,\"budgets\":true}"));
+            db.sql("delete from app_setting where id = 'prices'").update();
+        }
     }
 
     @Test
