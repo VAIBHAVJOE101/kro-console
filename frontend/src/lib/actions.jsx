@@ -9,6 +9,8 @@ import { whyNot } from './access.js';
 import { plural } from './format.js';
 import { objectPath, podsFor } from './kinds.js';
 
+const SIZED = ['deployments', 'statefulsets', 'daemonsets'];
+
 /** Everything a person can do to an object, with the dialogs that ask first. Pages and menus share it. */
 export function useActions(cluster) {
   const access = useAccess();
@@ -131,6 +133,9 @@ export function useActions(cluster) {
   const create = kind => openTool({ type: 'editor', id: `new/${cluster}`, title: 'New resource', cluster, kind });
   const open = (kind, o) => navigate(objectPath(cluster, kind.key, o), { state: { back: location.hash.slice(1) } });
 
+  const scopeFor = (kind, o) => (kind.kind === 'Namespace' ? { cluster, ns: o.metadata.name } : { cluster, ns: o.metadata.namespace, kind: kind.kind, name: o.metadata.name });
+  const policy = (kind, o) => import('../pages/policy.jsx').then(m => m.openPolicy(scopeFor(kind, o))).catch(e => toast('bad', e.message));
+
   const menu = (anchor, kind, o, done) =>
     openMenu(anchor, [
       { icon: 'eye', label: 'View details', run: () => open(kind, o) },
@@ -138,6 +143,7 @@ export function useActions(cluster) {
       kind.exec && { icon: 'term', label: 'Shell', run: () => shell(o), deny: deny('exec', kind, o) },
       kind.scale && { icon: 'scale', label: 'Scale', run: () => scale(kind, o), deny: deny('scale', kind, o) },
       kind.restart && { icon: 'restart', label: 'Restart', run: () => restart(kind, o), deny: deny('restart', kind, o) },
+      (SIZED.includes(kind.key) || kind.kind === 'Namespace') && { icon: 'wallet', label: 'Optimization policy', run: () => policy(kind, o), deny: ['edit', 'scale'].map(verb => (access.can(verb, 'workloads', scopeFor(kind, o)) ? undefined : whyNot(verb, { kind: kind.kind, permissionGroup: 'workloads' }))).find(Boolean) },
       kind.node && { icon: 'idle', label: o.spec.unschedulable ? 'Uncordon' : 'Cordon', run: () => now(kind, o, o.spec.unschedulable ? 'uncordon' : 'cordon'), deny: deny('edit', kind, o) },
       kind.node && { icon: 'out', label: 'Drain', run: () => drain(o), deny: deny('edit', kind, o) },
       kind.cron && { icon: 'play', label: 'Run now', run: () => now(kind, o, 'trigger'), deny: deny('create', kind, o) },

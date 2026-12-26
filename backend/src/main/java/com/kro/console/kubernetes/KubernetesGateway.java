@@ -307,14 +307,17 @@ public final class KubernetesGateway implements ClusterGateway {
     @Override
     public Map<String, Usage> podUsage() {
         Map<String, Usage> out = new HashMap<>();
+        containerUsage().forEach((pod, containers) -> out.put(pod, new Usage(containers.values().stream().mapToDouble(Usage::cpu).sum(), containers.values().stream().mapToDouble(Usage::mem).sum())));
+        return out;
+    }
+
+    @Override
+    public Map<String, Map<String, Usage>> containerUsage() {
+        Map<String, Map<String, Usage>> out = new HashMap<>();
         for (Map<String, Object> m : metricsServer("pods")) {
-            double cpu = 0;
-            double mem = 0;
-            for (Map<String, Object> c : K8s.list(m, "containers")) {
-                cpu += K8s.cpu(K8s.at(c, "usage", "cpu"));
-                mem += K8s.memory(K8s.at(c, "usage", "memory"));
-            }
-            out.put(namespace(m) + "/" + name(m), new Usage(cpu, mem));
+            Map<String, Usage> containers = new HashMap<>();
+            K8s.list(m, "containers").forEach(c -> containers.put(text(c, "name"), new Usage(K8s.cpu(K8s.at(c, "usage", "cpu")), K8s.memory(K8s.at(c, "usage", "memory")))));
+            out.put(namespace(m) + "/" + name(m), containers);
         }
         return out;
     }

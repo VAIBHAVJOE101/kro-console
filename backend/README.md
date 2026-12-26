@@ -72,6 +72,18 @@ To change the encryption key, put the new one in `KRO_ENCRYPTION_KEY` and the ol
 
 Messages wait in the `notification` table and are sent in the background, up to six times over about two hours. Settings, Notifications shows the latest ones and why they failed. New alerts are looked for every 30 seconds, and those found together go out as one message. Each alert is announced once.
 
+## Optimization
+
+Every two minutes `UsageSampler` reads current use from metrics-server and keeps the highest value per container and hour for 8 days, so Prometheus is not needed. Clusters without metrics-server get costs, but no recommendations.
+
+- The next CPU request is the 95th percentile of the hourly peaks of 7 days plus the headroom. The next memory request is the highest use plus the headroom.
+- Differences under 10% or under 10m and 32 MiB are ignored. Limits are never lowered. A container that was killed for memory gets 20% or 100 MiB more than its limit, whichever is larger.
+- CPU or memory is left alone when a HorizontalPodAutoscaler scales by it. Workloads with a VerticalPodAutoscaler are skipped.
+- A deployment counts as unused when its CPU stayed at or below 5m for 72 hours. KEDA workloads are never proposed.
+- `Optimizer` runs every minute. A lease in the database makes sure that only one backend does.
+- The cluster account needs to update deployments, stateful sets and daemon sets. `deploy/cluster-access/read-only.yaml` is enough for recommendations.
+- Disconnecting a cluster wakes its sleeping workloads first.
+
 ## Several backends
 
 Backends keep nothing important in memory. Sessions, lockouts, clusters and the audit log are in PostgreSQL. A replaced token or disconnected cluster is noticed at the next request, and a changed grant within five seconds. Sample data is the exception: each backend simulates its own, so use one backend with it.
@@ -104,6 +116,7 @@ api/ (HTTP, SSE, WebSocket)
 | `alert` | Alerts, with acknowledge and silence |
 | `audit` | Append-only log, each entry hashed with the one before |
 | `cluster` | Resource operations, fleet summaries, secret masking |
+| `optimize` | Costs, measurements, recommendations, policies and automatic changes |
 | `kubernetes` | Connecting by token or kubeconfig, real clusters, Prometheus |
 | `sample` | Sample clusters, logs, metrics, shell |
 | `security` | Sign-in, sessions, OAuth, startup checks |
@@ -134,10 +147,15 @@ Everything is under `/api` and needs a session, except `/api/auth`. Changes need
 | `POST /subscriptions`, `PUT, DELETE /subscriptions/{id}`, `GET /tenants` | Manage subscriptions |
 | `GET /settings`, `PUT /settings/{github\|email\|teams\|notices\|requests}`, `POST /settings/test/{teams\|email}` | The Settings page. Secrets are never returned |
 | `GET, POST /requests`, `POST /requests/{id}/{approve\|deny}`, `DELETE /requests/{id}` | Access requests |
+| `GET /optimize?cluster=` | Costs, recommendations and unused objects |
+| `POST /optimize/apply`, `GET /optimize/changes`, `POST /optimize/changes/{id}/undo` | Apply recommendations, see and undo changes |
+| `GET, POST /optimize/policies`, `PUT, DELETE /optimize/policies/{id}`, `PUT /optimize/prices` | Policies and prices |
 | `GET /search`, `/alerts`, `/audit`, `/access`, `/onboarding` | The other pages |
 
 `{kind}` is the plural name, such as `pods`, and `plural.group` for custom resources, such as `certificates.cert-manager.io`.
 
 ## Sample data
+
+Sample clusters start with 96 invented hours of measurements and 30 days of costs, so the Optimize page has something to show. Real clusters start empty.
 
 `src/main/resources/sample/estate.json.gz` is generated from the design prototype. Run `node tools/export-sample.mjs` after changing the prototype's data.

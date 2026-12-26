@@ -17,6 +17,7 @@ import com.kro.console.kubernetes.Kubeconfig;
 import com.kro.console.kubernetes.KubernetesConnector;
 import com.kro.console.notify.Message;
 import com.kro.console.notify.Notifier;
+import com.kro.console.optimize.Optimizer;
 import com.kro.console.sample.SampleEstate;
 import com.kro.console.sample.SampleSeeder;
 import com.kro.console.support.ApiException;
@@ -57,8 +58,10 @@ class OnboardingController {
     private final ApiServer servers;
     private final SecretBox secrets;
     private final Notifier notifier;
+    private final Optimizer optimizer;
 
-    OnboardingController(Guard guard, AuditLog audit, ClusterStore clusters, ClusterRegistry registry, AccessStore access, Kubeconfig kubeconfig, KubernetesConnector connector, ObjectProvider<SampleEstate> sample, ApiServer servers, SecretBox secrets, Notifier notifier) {
+    OnboardingController(Guard guard, AuditLog audit, ClusterStore clusters, ClusterRegistry registry, AccessStore access, Kubeconfig kubeconfig, KubernetesConnector connector, ObjectProvider<SampleEstate> sample, ApiServer servers, SecretBox secrets, Notifier notifier, Optimizer optimizer) {
+        this.optimizer = optimizer;
         this.notifier = notifier;
         this.servers = servers;
         this.secrets = secrets;
@@ -255,10 +258,16 @@ class OnboardingController {
     void disconnect(Actor a, @PathVariable String cluster) {
         guard.cluster(a, cluster);
         guard.platform(a, "onboard", Target.PLATFORM, "disconnect " + cluster);
+        String note = "";
+        try {
+            optimizer.wakeAll(cluster);
+        } catch (RuntimeException e) { // a cluster that is gone must still be removable
+            note = "Workloads that sleep may stay at zero replicas, because the cluster did not answer. ";
+        }
         clusters.removeCluster(cluster);
         int grants = access.deleteGrantsOn(cluster);
         registry.forget(cluster);
-        audit.append(AuditEvent.by(a).change("Disconnected cluster").on(cluster, "", "", "").note(grants == 0 ? "" : grants + " grants removed").build());
+        audit.append(AuditEvent.by(a).change("Disconnected cluster").on(cluster, "", "", "").note(note + (grants == 0 ? "" : grants + " grants removed")).build());
         connected(a, "Disconnected cluster " + cluster);
     }
 }

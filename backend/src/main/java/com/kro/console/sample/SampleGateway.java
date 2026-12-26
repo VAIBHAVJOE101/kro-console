@@ -67,7 +67,65 @@ final class SampleGateway implements ClusterGateway {
         }
         alertData.forEach(a -> alerts.add(SampleAlerts.from(a)));
         Instant start = alerts.stream().filter(a -> a.rule().equals("KubePodCrashLooping")).findFirst().map(a -> a.since().minus(Duration.ofMinutes(2))).orElse(null);
+        shape(!text(definition, "env").equals("prod"));
         metrics = new SampleMetrics(id, number(definition, 35, "cpu"), number(definition, 44, "mem"), number(definition, 240, "rps"), start);
+    }
+
+    /**
+     * Gives the optimizer something to find: most teams request more than they use, one service of each test cluster is
+     * forgotten, Argo CD manages payments, and old disks were left behind.
+     */
+    private void shape(boolean test) {
+        Map<String, Map<String, Object>> resources = new HashMap<>();
+        for (String key : WORKLOADS) {
+            for (Map<String, Object> w : rows(key)) {
+                Map<String, Object> container = K8s.list(w, "spec", "template", "spec", "containers").getFirst();
+                boolean own = !namespace(w).startsWith("kube-");
+                long luck = SampleMetrics.hash(namespace(w) + name(w));
+                if (own && luck % 4 != 0 && !name(w).equals("checkout-api")) {
+                    double cpu = K8s.cpu(at(container, "resources", "requests", "cpu")) * (2 + luck % 5);
+                    double memory = K8s.memory(at(container, "resources", "requests", "memory")) * (1.5 + luck % 3 * .7);
+                    Map<String, Object> requests = child(child(container, "resources"), "requests");
+                    requests.put("cpu", Math.round(cpu / 50 + .5) * 50 + "m");
+                    requests.put("memory", Math.round(memory / 64 + .5) * 64 + "Mi");
+                    if (K8s.memory(at(container, "resources", "limits", "memory")) < K8s.memory(requests.get("memory"))) {
+                        child(child(container, "resources"), "limits").put("memory", requests.get("memory"));
+                    }
+                }
+                if (test && List.of("cart", "superset", "emi-scheduler").contains(name(w))) {
+                    need.put(uid(w), new double[] {2, 60});
+                }
+                if (namespace(w).equals("payments")) {
+                    child(child(w, "metadata"), "annotations").put("argocd.argoproj.io/tracking-id", "payments:apps/" + w.get("kind") + ":payments/" + name(w));
+                }
+                if (key.equals("statefulsets")) {
+                    child(w, "spec").put("volumeClaimTemplates", new ArrayList<>(List.of(Map.of("metadata", Map.of("name", "data")))));
+                }
+                resources.put(uid(w), map(container, "resources"));
+            }
+        }
+        for (Map<String, Object> pod : rows("pods")) {
+            String owner = text(pod, SIM, "owner");
+            if (resources.containsKey(owner)) {
+                K8s.list(pod, "spec", "containers").getFirst().put("resources", copy(resources.get(owner)));
+                child(pod, SIM).put("cpu", (int) need.get(owner)[0]);
+                child(pod, SIM).put("mem", (int) need.get(owner)[1]);
+            }
+        }
+        if (row("namespaces", "", "catalog").isPresent()) {
+            rows("persistentvolumeclaims").add(claim("search-reindex-backup", "catalog", "512Gi"));
+            rows("persistentvolumeclaims").add(claim("data-search-7", "catalog", "256Gi"));
+        }
+    }
+
+    private static Map<String, Object> claim(String name, String ns, String size) {
+        Map<String, Object> o = new LinkedHashMap<>();
+        o.put("apiVersion", "v1");
+        o.put("kind", "PersistentVolumeClaim");
+        o.put("metadata", new LinkedHashMap<>(Map.of("name", name, "namespace", ns, "uid", UUID.randomUUID().toString(), "resourceVersion", nextVersion(), "creationTimestamp", Instant.now().minus(Duration.ofDays(94)).truncatedTo(ChronoUnit.SECONDS).toString())));
+        o.put("spec", new LinkedHashMap<>(Map.of("accessModes", List.of("ReadWriteOnce"), "storageClassName", "managed-csi-premium", "resources", Map.of("requests", Map.of("storage", size)))));
+        o.put("status", new LinkedHashMap<>(Map.of("phase", "Bound")));
+        return o;
     }
 
     @Override
@@ -604,6 +662,14 @@ final class SampleGateway implements ClusterGateway {
             return 0;
         }
         return Math.max(1, number(pod, 40, SIM, metric) * (1 + SampleMetrics.wave(name(pod) + metric, t, metric.equals("cpu") ? .4 : .08)));
+    }
+
+    @Override
+    public synchronized Map<String, Map<String, Usage>> containerUsage() {
+        Map<String, Usage> pods = podUsage();
+        Map<String, Map<String, Usage>> out = new HashMap<>();
+        rows("pods").forEach(p -> out.put(namespace(p) + "/" + name(p), Map.of(text(p, "spec", "containers", 0, "name"), pods.get(namespace(p) + "/" + name(p)))));
+        return out;
     }
 
     private static double nodeValue(Map<String, Object> node, String metric, long t) {

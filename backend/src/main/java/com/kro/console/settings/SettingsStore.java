@@ -1,6 +1,7 @@
 package com.kro.console.settings;
 
 import com.kro.console.access.Person;
+import com.kro.console.optimize.Prices;
 import com.kro.console.support.Json;
 import com.kro.console.support.KroProperties;
 import com.kro.console.support.SecretBox;
@@ -21,6 +22,7 @@ public class SettingsStore {
     public static final String TEAMS = "teams";
     public static final String NOTICES = "notices";
     public static final String REQUESTS = "requests";
+    public static final String PRICES = "prices";
     private static final long KEEP_MILLIS = 5000;
     private final JdbcClient db;
     private final SecretBox secrets;
@@ -115,11 +117,15 @@ public class SettingsStore {
 
     public Notices notices() {
         List<String> both = List.of(TEAMS, EMAIL);
-        return read(NOTICES, Notices.class, new Notices("", Map.of("critical", both, "requests", both, "changes", List.of(TEAMS))));
+        return read(NOTICES, Notices.class, new Notices("", Map.of("critical", both, "requests", both, "changes", List.of(TEAMS), "savings", List.of(TEAMS))));
     }
 
     public Requests requests() {
         return read(REQUESTS, Requests.class, new Requests(true, List.of()));
+    }
+
+    public Prices prices() {
+        return read(PRICES, Prices.class, Prices.DEFAULT);
     }
 
     public boolean mayRequest(Person p) {

@@ -63,6 +63,9 @@ public interface ClusterGateway {
     /** CPU in millicores and memory in MiB for pods, keyed namespace/name. */
     Map<String, Usage> podUsage();
 
+    /** The same for each container, keyed namespace/pod and then container. */
+    Map<String, Map<String, Usage>> containerUsage();
+
     /** CPU and memory as percentages for nodes, keyed by name. */
     Map<String, Usage> nodeUsage();
 

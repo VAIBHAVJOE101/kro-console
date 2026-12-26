@@ -187,7 +187,7 @@ function Email({ email: m }) {
   );
 }
 
-const EVENTS = [['critical', 'Critical alerts', 'Something is failing in a cluster, or its token is about to end'], ['warning', 'Warning alerts', 'Can be many in busy clusters'], ['requests', 'Access requests', 'Somebody asks for access'], ['changes', 'Changes to the console', 'Grants, settings, subscriptions and clusters']];
+const EVENTS = [['critical', 'Critical alerts', 'Something is failing in a cluster, or its token is about to end'], ['warning', 'Warning alerts', 'Can be many in busy clusters'], ['requests', 'Access requests', 'Somebody asks for access'], ['savings', 'Cost and optimization', 'A policy changed something, or a subscription is over its budget'], ['changes', 'Changes to the console', 'Grants, settings, subscriptions and clusters']];
 function Notices({ notices, on }) {
   const form = useSection('notices', { address: notices.address || location.origin, events: Object.fromEntries(EVENTS.map(([e]) => [e, notices.events[e] || []])) });
   const { value: v, set } = form;

@@ -22,6 +22,7 @@ const Monitoring = page(() => import('../pages/Monitoring.jsx'), 'Monitoring');
 const Access = page(() => import('../pages/Access.jsx'), 'Access');
 const Audit = page(() => import('../pages/Audit.jsx'), 'Audit');
 const AuditDetails = page(() => import('../pages/Audit.jsx'), 'AuditDetails');
+const Optimize = page(() => import('../pages/Optimize.jsx'), 'Optimize');
 const Settings = page(() => import('../pages/Settings.jsx'), 'Settings');
 const Cluster = page(() => import('../pages/Cluster.jsx'), 'Cluster');
 const ServiceMap = page(() => import('../pages/ServiceMap.jsx'), 'ServiceMap');
@@ -53,7 +54,7 @@ function ClusterArea({ at }) {
   if (at.area === 'api') return <ApiResources cluster={at.cluster} />;
   return <Cluster id={at.cluster} />;
 }
-const PLATFORM = { overview: Overview, clusters: Subscriptions, onboard: Onboard, monitoring: Monitoring, access: Access, audit: Audit, settings: Settings };
+const PLATFORM = { overview: Overview, clusters: Subscriptions, onboard: Onboard, monitoring: Monitoring, optimize: Optimize, access: Access, audit: Audit, settings: Settings };
 
 function ViewingAs() {
   const session = useSession().data;

@@ -21,7 +21,8 @@ public class Notifier {
     public static final String WARNING = "warning";
     public static final String REQUESTS = "requests";
     public static final String CHANGES = "changes";
-    public static final List<String> EVENTS = List.of(CRITICAL, WARNING, REQUESTS, CHANGES);
+    public static final String SAVINGS = "savings";
+    public static final List<String> EVENTS = List.of(CRITICAL, WARNING, REQUESTS, CHANGES, SAVINGS);
     private static final Logger LOG = LoggerFactory.getLogger(Notifier.class);
     private static final int TRIES = 6;
     private static final Duration CLAIM = Duration.ofMinutes(2); // longer than the slowest delivery

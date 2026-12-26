@@ -124,6 +124,40 @@ In Teams, open the channel's menu, choose **Workflows**, pick the template that 
 
 Somebody who presses a button they may not use can choose **Request access**. Administrators hear about it through Teams, email and the console, and approve or deny it under Access, Requests. An approval creates a grant, which ends by itself if a time was chosen. Settings, Access requests decides who may ask: everyone, or only certain teams and people.
 
+### Optimize costs
+
+**Optimize** in the sidebar has four tabs.
+
+| Tab | What it shows |
+| --- | --- |
+| Savings | Node pools that could be smaller, clusters that could sleep, recommendations for each workload, and disks and load balancers that nothing uses |
+| Costs | Cost of the last 30 days, forecast against each subscription's budget, cost by cluster and namespace, and the prices |
+| Policies | What may change where |
+| Changes | Every change by a person or a policy, with Undo |
+
+**Policies** apply to a cluster, a namespace, or one deployment, stateful set or daemon set. The closest one wins and replaces the wider ones completely. Create them under Policies, or from the menu of a namespace or workload. Without a policy you get recommendations, and nothing changes by itself.
+
+| Mode | Effect |
+| --- | --- |
+| Off | No recommendations and no changes |
+| Recommend | Shows better CPU and memory requests. A person applies them |
+| Automatic | Applies them, and can also scale unused deployments to zero and put workloads to sleep outside working hours |
+
+Automatic changes are careful by design:
+
+- They need 72 hours of measurements. Recommendations need 24.
+- A size goes down by at most the step you choose (50% to start with), at most doubles, and then rests for the pause you choose (24 hours to start with). You can allow changes only at certain times.
+- At most five workloads per cluster are being changed at once. Each resize is watched for 15 minutes. If pods stop being ready or run out of memory, the old size comes back and the workload is left alone for 7 days.
+- Stateful sets, and workloads that Argo CD or Flux manage, are skipped unless the policy includes them. System namespaces need a policy of their own.
+- A policy runs with the access of the person who saved it last, and stops when that person loses it.
+- Every change is in the audit log. Settings, Notifications can send them to Teams or email.
+
+**Sleeping** workloads have zero replicas. The number to come back to is in the annotation `kro.dev/awake-replicas`. To wake one without the console, run `kubectl scale deployment NAME -n NAMESPACE --replicas=N`. The policy then leaves it up until the next night.
+
+**Smaller requests alone do not lower the bill.** They free room, and money is saved once there are fewer nodes. So let the cluster autoscaler shrink the pool, or lower its minimum. The console never removes nodes, disks or load balancers.
+
+**Prices** start as public list prices. Enter what you pay under Costs, Prices. Costs are estimates, without discounts, network traffic or other cloud services.
+
 ## Going to production
 
 1. **Image.** `docker build -t <registry>/kro-console:0.1.0 .`, then push it.
@@ -169,9 +203,10 @@ The backend tests run twice, on H2 and on a PostgreSQL they start themselves.
 ## Not tried yet
 
 - **A real cluster.** Onboarding, reading and token replacement were tested against a simulated API server over HTTPS with its own CA.
+- **Optimizing real workloads.** Policies were tested with sample clusters. Start with Recommend, then try Automatic on one development namespace.
 - **The Docker image, compose file and Kubernetes files.** They were written on a computer without Docker, so only their syntax was checked.
 - **Real GitHub, Entra, Teams and mail servers.** GitHub, Teams and email were tested against stand-ins on the same computer.
 - **Java 21 itself.** It was built and tested on JDK 27, compiling for 21.
 - **An outside security review and a load test.** Do both before many people depend on it.
 
-Subscriptions are names you type in. They are not read from Azure, and cost figures exist only in the sample data. Alert history from the last day is kept in each backend's memory, so it starts empty after a restart.
+Subscriptions are names you type in. They are not read from Azure, and costs are estimates, not invoices. Alert history from the last day is kept in each backend's memory, so it starts empty after a restart.

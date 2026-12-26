@@ -1,4 +1,4 @@
-export const PAGES = [['/overview', 'Overview', 'home'], ['/clusters', 'Subscriptions', 'cluster'], ['/monitoring', 'Monitoring', 'chart'], ['/access', 'Access', 'key'], ['/audit', 'Audit log', 'list'], ['/settings', 'Settings', 'conf']];
+export const PAGES = [['/overview', 'Overview', 'home'], ['/clusters', 'Subscriptions', 'cluster'], ['/monitoring', 'Monitoring', 'chart'], ['/optimize', 'Optimize', 'wallet'], ['/access', 'Access', 'key'], ['/audit', 'Audit log', 'list'], ['/settings', 'Settings', 'conf']];
 /** Settings are only listed for people who may change them. */
 export const pagesFor = access => PAGES.filter(p => p[0] !== '/settings' || access.platform('settings'));
 

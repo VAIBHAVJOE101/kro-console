@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 
@@ -209,6 +210,28 @@ public class ResourceService {
             }
             default -> throw ApiException.badRequest("There is no action called " + action + ".");
         };
+    }
+
+    /** A change of any part of an object, recorded with the difference. change may refuse by throwing, for example when the object is not what it was. */
+    public void adjust(Actor a, String cluster, String key, String ns, String name, String verb, String attempt, String past, Consumer<Map<String, Object>> change) {
+        Subject s = find(a, cluster, key, ns, name);
+        change(a, s, verb, attempt, past, "PUT", () -> s.gateway.edit(s.kind, ns, name, change), e -> difference(e, s.object, change));
+    }
+
+    /** The same without asking for permission. Only for changes that a policy its owner was allowed to make has promised. */
+    public void adjustByPolicy(Actor a, String cluster, String key, String ns, String name, String past, String note, Consumer<Map<String, Object>> change) {
+        ClusterGateway gateway = registry.gateway(cluster);
+        ResourceKind kind = kind(gateway, key);
+        Map<String, Object> before = gateway.get(kind, ns, name).orElseThrow(() -> ApiException.notFound(name + " does not exist any more."));
+        Subject s = new Subject(registry.cluster(cluster), gateway, kind, before);
+        gateway.edit(kind, ns, name, change);
+        audit.append(difference(event(a, s).change(past).request("PUT " + s.path()).note(note), before, change).build());
+    }
+
+    private static AuditEvent.Builder difference(AuditEvent.Builder e, Map<String, Object> before, Consumer<Map<String, Object>> change) {
+        Map<String, Object> after = K8s.copy(before);
+        change.accept(after);
+        return Secrets.diff(e, before, after);
     }
 
     private void run(Actor a, Subject s, String verb, String attempt, String past, String method, Runnable work) {
